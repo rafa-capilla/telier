@@ -1,0 +1,54 @@
+# Names of one or two characters are rejected (`min_ident_chars`), except
+# these, which are words or coordinates.
+min-ident-chars-threshold = 2
+allowed-idents-below-min-chars = ["x", "y", "id", "to", "at", "on", "up", "Up", "ok", "is", "io"]
+
+# Input and output, which the core crates deny (`disallowed_methods` and
+# `disallowed_types` are allowed in the rest): they are given what they need
+# through their ports.
+disallowed-methods = [
+    "std::path::Path::canonicalize",
+    "std::path::Path::exists",
+    "std::path::Path::is_dir",
+    "std::path::Path::is_file",
+    "std::path::Path::is_symlink",
+    "std::path::Path::metadata",
+    "std::path::Path::read_dir",
+    "std::path::Path::read_link",
+    "std::path::Path::symlink_metadata",
+    "std::path::Path::try_exists",
+    "std::fs::canonicalize",
+    "std::fs::copy",
+    "std::fs::create_dir",
+    "std::fs::create_dir_all",
+    "std::fs::metadata",
+    "std::fs::read",
+    "std::fs::read_dir",
+    "std::fs::read_to_string",
+    "std::fs::remove_dir",
+    "std::fs::remove_dir_all",
+    "std::fs::remove_file",
+    "std::fs::rename",
+    "std::fs::write",
+    "std::env::args",
+    "std::env::args_os",
+    "std::env::current_dir",
+    "std::env::current_exe",
+    "std::env::temp_dir",
+    "std::env::var",
+    "std::env::var_os",
+    "std::process::exit",
+    "std::thread::sleep",
+    "std::thread::spawn",
+    "std::io::stdin",
+    "std::io::stdout",
+]
+disallowed-types = [
+    "std::fs::File",
+    "std::fs::OpenOptions",
+    "std::net::TcpListener",
+    "std::net::TcpStream",
+    "std::net::UdpSocket",
+    "std::process::Child",
+    "std::process::Command",
+]

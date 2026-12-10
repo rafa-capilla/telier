@@ -1,0 +1,3 @@
+program = "telier-terminal"
+label = "term"
+order = 10

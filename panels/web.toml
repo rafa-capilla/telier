@@ -1,0 +1,4 @@
+program = "telier-web"
+order = 40
+systems = ["linux", "windows"]
+accepts = ["text/html", "application/xhtml+xml", "application/pdf", "image/svg+xml"]

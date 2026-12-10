@@ -1,0 +1,86 @@
+# The crates of telier, by layer: those of crates/core do no input or output
+# and may only depend on what crates/architecture-rules allows them; the rest
+# are adapters and programs.
+[workspace]
+resolver = "2"
+members = ["crates/core/*", "crates/adapters/*", "crates/programs/*", "crates/architecture-rules"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+color-theme = { path = "crates/core/color-theme" }
+panel-protocol = { path = "crates/core/panel-protocol" }
+settings = { path = "crates/adapters/settings" }
+pixel-canvas = { path = "crates/core/pixel-canvas" }
+system-fonts = { path = "crates/adapters/system-fonts" }
+system-folders = { path = "crates/adapters/system-folders" }
+local-sockets = { path = "crates/adapters/local-sockets" }
+terminal-core = { path = "crates/core/terminal-core" }
+folder-watching = { path = "crates/adapters/folder-watching" }
+files-core = { path = "crates/core/files-core" }
+file-icons = { path = "crates/core/file-icons" }
+icon-packs = { path = "crates/adapters/icon-packs" }
+history-core = { path = "crates/core/history-core" }
+text-core = { path = "crates/core/text-core" }
+web-core = { path = "crates/core/web-core" }
+web-engine-protocol = { path = "crates/core/web-engine-protocol" }
+cef-installing = { path = "crates/adapters/cef-installing" }
+content-sending = { path = "crates/adapters/content-sending" }
+file-choosing = { path = "crates/adapters/file-choosing" }
+system-appearance = { path = "crates/adapters/system-appearance" }
+web-toolbar = { path = "crates/adapters/web-toolbar" }
+syntax-highlighting = { path = "crates/adapters/syntax-highlighting" }
+panel-toolkit = { path = "crates/adapters/panel-toolkit" }
+workbench = { path = "crates/core/workbench" }
+workbench-files = { path = "crates/adapters/workbench-files" }
+program-resume = { path = "crates/adapters/program-resume" }
+shell-integration = { path = "crates/adapters/shell-integration" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+memmap2 = "0.9"
+fontdue = "0.9"
+winit = "0.30"
+softbuffer = "0.4"
+portable-pty = "0.9"
+bytes = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "signal", "time"] }
+toml = { version = "0.8", default-features = false, features = ["parse", "display"] }
+# OPCP_LIB=<opcp-lib> dev/cargo builds against a local opcp-lib instead.
+opcp-desktop = { git = "https://github.com/open-program-communication-protocol/opcp-rs", rev = "bec7c89471efc4bebae32a162cb32783b237a70f" }
+smithay-clipboard = "0.7.3"
+cosmic-text = "0.19.0"
+unicode-width = "0.2"
+png = "0.18.1"
+cc = "1"
+# Its version says which CEF it is built with: the one that dev/cef downloads.
+cef = { version = "=158.0.0", default-features = false }
+# Pinned: how it watches is what the tree depends on, and it is new.
+notify = "=9.0.0"
+# Pure Rust regular expressions, without oniguruma.
+syntect = { version = "5", default-features = false, features = ["parsing", "regex-fancy"] }
+two-face = { version = "0.4", default-features = false, features = ["syntect-fancy"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+# Pinned: a 0.x crate of the Program Resume Protocol (OSC 7577), by a third
+# party; it follows draft 0.5, which is 0.6 but for Windows paths.
+osc7577 = "=0.2.0"
+# Pinned: the lanes are read from how it describes each row.
+sapling-renderdag = { version = "=0.4.0", default-features = false }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+# Descriptive names: no identifiers of one or two characters, except the
+# few words allowed in clippy.toml. Abbreviations are caught by the tests of
+# architecture-rules.
+min_ident_chars = "warn"
+# What does input or output (clippy.toml): the core crates deny it.
+disallowed_methods = "allow"
+disallowed_types = "allow"

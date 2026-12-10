@@ -1,0 +1,7 @@
+# Build image for telier: the official Rust image plus clippy and rustfmt,
+# the Windows target with what links for it, and the macOS target, to check
+# that it compiles there.
+FROM docker.io/library/rust:1-bookworm
+RUN rustup component add clippy rustfmt && rustup target add x86_64-pc-windows-gnu aarch64-apple-darwin \
+    && apt-get update && apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 \
+    && rm -rf /var/lib/apt/lists/*

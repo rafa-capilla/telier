@@ -1,0 +1,22 @@
+[package]
+name = "history-panel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "telier-history"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+history-core.workspace = true
+panel-protocol.workspace = true
+panel-toolkit.workspace = true
+pixel-canvas.workspace = true
+settings.workspace = true
+sapling-renderdag.workspace = true
+
+[lints]
+workspace = true

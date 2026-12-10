@@ -1,0 +1,30 @@
+#!/bin/sh
+# Downloads CEF (Chromium as a library), which the web pane's engine is built
+# with and runs on, to ~/.cache/telier/cef: `dev/cef [linux|windows]`. It is
+# the version of the `cef` crate; its sum is checked. Nothing to do if it is
+# already there.
+set -eu
+system=${1:-linux}
+# Which, and its sum, for the engine too.
+. "$(dirname "$0")/../crates/adapters/cef-installing/pinned-${system}64"
+folder=$HOME/.cache/telier/cef/$version
+place=$folder/cef_${system}_x86_64
+[ -f "$place/archive.json" ] && exit 0
+[ "$(uname -m)" = x86_64 ] || { echo "dev/cef: only x86_64 for now" >&2; exit 1; }
+name=cef_binary_${build}_${system}64_minimal
+mkdir -p "$folder"
+work=$(mktemp -d "$folder/download.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+curl -fL --proto =https -o "$work/cef.tar.bz2" \
+    "https://cef-builds.spotifycdn.com/$(echo "$name" | sed 's/+/%2B/g').tar.bz2"
+echo "$sha256  $work/cef.tar.bz2" | sha256sum -c --quiet
+tar xjf "$work/cef.tar.bz2" -C "$work"
+whole=$work/$name
+# As the `cef-dll-sys` crate wants it: the library and what it reads, together.
+mv "$whole/Resources"/* "$whole/Release"/
+for part in CMakeLists.txt cmake include libcef_dll CREDITS.html LICENSE.txt; do mv "$whole/$part" "$whole/Release/"; done
+# Its symbols are most of it; on Windows, they are not there.
+[ "$system" = windows ] || strip "$whole/Release/libcef.so"
+printf '{"type":"minimal","name":"%s.tar.bz2","sha1":""}\n' "$name" > "$whole/Release/archive.json"
+rm -rf "$place"
+mv "$whole/Release" "$place"

@@ -1,0 +1,13 @@
+[package]
+name = "file-icons"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+color-theme.workspace = true
+pixel-canvas.workspace = true
+
+[lints]
+workspace = true

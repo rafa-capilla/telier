@@ -1,0 +1,13 @@
+# Written by hand: what Material Icon Theme does not know, and the rare kinds
+# of each family. It wins over names.toml.
+
+[files]
+docker = ["containerfile"]
+
+[extensions]
+image = ["qoi", "jxl", "exr", "hdr", "cr2", "nef", "arw", "dng", "xcf", "kra"]
+video = ["ogv", "m2ts", "mts2", "rmvb"]
+audio = ["ape", "mka", "oga", "aif", "aiff"]
+zip = ["war", "appimage", "zst", "lz4", "lzma", "cpio"]
+settings = ["service", "socket", "timer", "desktop", "kdl"]
+xml = ["qml", "ui"]

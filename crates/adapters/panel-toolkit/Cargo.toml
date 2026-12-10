@@ -1,0 +1,20 @@
+[package]
+name = "panel-toolkit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+local-sockets.workspace = true
+panel-protocol.workspace = true
+pixel-canvas.workspace = true
+system-fonts.workspace = true
+color-theme.workspace = true
+anyhow.workspace = true
+fontdue.workspace = true
+memmap2.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,15 @@
+program = "telier-text"
+order = 20
+accepts = ["text/*"]
+
+[[controls]]
+name = "formatted"
+label = "Formatted"
+icon = "formatted"
+shows = ["text/markdown"]
+
+[[controls]]
+name = "follow"
+label = "Follow the end"
+icon = "follow"
+shows = ["text/x-log"]

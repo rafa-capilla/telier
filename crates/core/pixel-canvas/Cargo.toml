@@ -1,0 +1,13 @@
+[package]
+name = "pixel-canvas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fontdue.workspace = true
+color-theme.workspace = true
+
+[lints]
+workspace = true

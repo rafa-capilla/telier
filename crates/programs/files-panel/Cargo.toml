@@ -1,0 +1,25 @@
+[package]
+name = "files-panel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "telier-files"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+files-core.workspace = true
+folder-watching.workspace = true
+content-sending.workspace = true
+file-icons.workspace = true
+icon-packs.workspace = true
+settings.workspace = true
+panel-protocol.workspace = true
+panel-toolkit.workspace = true
+pixel-canvas.workspace = true
+
+[lints]
+workspace = true

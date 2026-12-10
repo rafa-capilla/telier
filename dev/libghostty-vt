@@ -1,0 +1,82 @@
+#!/bin/sh
+# Builds the pinned release of libghostty-vt for a Zig target (the system
+# that runs this script without one) and prints the folder that holds it,
+# with zig-out/include and zig-out/lib: what GHOSTTY_DIR points to.
+#   dev/libghostty-vt
+#   dev/libghostty-vt x86_64-windows-gnu
+# It downloads, into ~/.cache/telier, the release and its dependencies from
+# release.files.ghostty.org and the Zig it needs from ziglang.org, and checks
+# them against the checksums below.
+set -eu
+
+# Moving to another release: its version, the checksums of its two tarballs,
+# and the Zig of its build.zig.zon (minimum_zig_version), with its checksums
+# from https://ziglang.org/download/index.json.
+version=1.0.2
+source_sha256=1dcafa8a3357f3a6bbf4f2696e61de611400c5469518716793dfffd35f008b3e
+dependencies_sha256=c56156dbea82fdf71f13bf0d704cdf4393b6a04208d7f9691e0d7f60c7f9ca4d
+zig_version=0.17.1
+zig_x86_64_linux_sha256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+zig_aarch64_linux_sha256=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
+
+target=${1:-native}
+cache=$HOME/.cache/telier
+place=$cache/libghostty-vt/$version/$target
+if [ -d "$place/zig-out/lib" ]; then
+    echo "$place"
+    exit 0
+fi
+
+# Downloads a file once, into the cache, and checks it.
+fetch() {
+    url=$1
+    checksum=$2
+    file=$cache/downloads/$(basename "$url")
+    if [ ! -f "$file" ]; then
+        mkdir -p "$cache/downloads"
+        curl -sSfL -o "$file.part" "$url"
+        mv "$file.part" "$file"
+    fi
+    if ! echo "$checksum  $file" | sha256sum -c --status; then
+        echo "$file does not match its checksum; delete it to download it again" >&2
+        exit 1
+    fi
+    echo "$file"
+}
+
+machine=$(uname -m)
+case "$machine" in
+x86_64) zig_checksum=$zig_x86_64_linux_sha256 ;;
+aarch64) zig_checksum=$zig_aarch64_linux_sha256 ;;
+*)
+    echo "no Zig pinned for $machine Linux" >&2
+    exit 1
+    ;;
+esac
+zig_folder=$cache/zig/zig-$machine-linux-$zig_version
+if [ ! -x "$zig_folder/zig" ]; then
+    archive=$(fetch "https://ziglang.org/download/$zig_version/zig-$machine-linux-$zig_version.tar.xz" "$zig_checksum")
+    mkdir -p "$cache/zig"
+    tar -xJf "$archive" -C "$cache/zig"
+fi
+
+releases=https://release.files.ghostty.org/libghostty-vt/$version
+source_archive=$(fetch "$releases/libghostty-vt-$version.tar.gz" "$source_sha256")
+dependencies_archive=$(fetch "$releases/libghostty-vt-$version-deps.tar.gz" "$dependencies_sha256")
+
+work=$place.work
+rm -rf "$work" && mkdir -p "$work"
+tar -xzf "$source_archive" -C "$work"
+tar -xzf "$dependencies_archive" -C "$work"
+if [ "$target" = native ]; then
+    target_option=
+else
+    target_option=-Dtarget=$target
+fi
+# shellcheck disable=SC2086
+(cd "$work/libghostty-vt-$version" && ZIG_GLOBAL_CACHE_DIR=$cache/zigcache "$zig_folder/zig" build \
+    --prefix "$work/zig-out" --system "../libghostty-vt-$version-deps" -Doptimize=ReleaseFast $target_option) >&2
+rm -rf "$place" && mkdir -p "$place"
+mv "$work/zig-out" "$place/zig-out"
+rm -rf "$work"
+echo "$place"

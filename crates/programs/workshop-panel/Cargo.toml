@@ -1,0 +1,22 @@
+[package]
+name = "workshop-panel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "telier-workshop"
+path = "src/main.rs"
+
+[dependencies]
+fontdue.workspace = true
+anyhow.workspace = true
+file-choosing.workspace = true
+panel-toolkit.workspace = true
+panel-protocol.workspace = true
+pixel-canvas.workspace = true
+web-toolbar.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,15 @@
+# Turns the icons of Material Icon Theme into a pack of telier's
+# (`icon-packs/material`). It is outside the workspace: nothing of it goes
+# into the product. Run by `run`.
+[package]
+name = "import-material"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+usvg = { version = "=0.45.1", default-features = false }
+serde_json = "1"

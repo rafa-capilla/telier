@@ -1,0 +1,3 @@
+program = "telier-diff"
+order = 30
+accepts = ["text/x-diff", "text/x-patch"]

@@ -1,0 +1,13 @@
+# Written by hand. The names and drawings are those of icon-packs/material.
+name = "Material Icon Theme, quiet"
+version = "5.40.0"
+license = "MIT"
+source = "https://github.com/material-extensions/vscode-material-icon-theme"
+# Only the extensions: every folder is the same, and so is every file
+# without an extension of its own.
+sections = ["extensions"]
+
+[default]
+file = "file"
+folder = "folder"
+script = "console"

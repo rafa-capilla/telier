@@ -1,0 +1,21 @@
+#!/bin/sh
+# Downloads the pinned Material Icon Theme and writes icon-packs/material
+# again (but families.toml, which is written by hand). To update it, change
+# the version and the checksum, run it and look at what changed.
+set -eu
+version=5.40.0
+checksum=22bbe0bac6f0b6ac6152d560532d274e825c7cdec261545d6c1c4a31f6e8d2f69bf5f95504703920d67d5221394a0463f8f33aa290a5e679f94d97699b651ac4
+here=$(cd "$(dirname "$0")" && pwd)
+publishable=$(cd "$here/../../.." && pwd)
+# Seen as /cross in the container of dev/cargo.
+place=$HOME/.cache/telier/cross/import-material
+mkdir -p "$place"
+archive=$place/$version.tgz
+[ -f "$archive" ] || curl -fsSL -o "$archive" "https://registry.npmjs.org/material-icon-theme/-/material-icon-theme-$version.tgz"
+echo "$checksum  $archive" | sha512sum --check --quiet
+rm -rf "$place/package"
+tar -xzf "$archive" -C "$place"
+cp "$place/package/LICENSE" "$publishable/icon-packs/material/LICENSE"
+"$publishable/dev/cargo" run --release --locked --target-dir /cross/import-material/target \
+    --manifest-path dev/icon-packs/import-material/Cargo.toml -- \
+    /cross/import-material/package icon-packs/material "$version"

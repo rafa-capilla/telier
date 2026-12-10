@@ -1,0 +1,31 @@
+[package]
+name = "web-engine-cef"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# On Windows, the program that CEF brings loads it.
+[lib]
+name = "web_engine_cef"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[[bin]]
+name = "telier-web-cef"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+cef.workspace = true
+local-sockets.workspace = true
+serde_json.workspace = true
+system-folders.workspace = true
+web-engine-protocol.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# Without its build script: `build.rs` says why.
+cef = { workspace = true, features = ["dox"] }
+
+[lints]
+workspace = true

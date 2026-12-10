@@ -1,0 +1,10 @@
+# Written by dev/icon-packs/import-material.
+name = "Material Icon Theme"
+version = "5.40.0"
+license = "MIT"
+source = "https://github.com/material-extensions/vscode-material-icon-theme"
+
+[default]
+file = "file"
+folder = "folder"
+script = "console"

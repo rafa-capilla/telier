@@ -1,0 +1,16 @@
+#!/bin/sh
+# The C compiler for macOS, in the build container: Zig's, which brings the
+# headers. Without the arguments that say the system in another way.
+for argument in "$@"; do
+    shift
+    case $argument in
+        --target=* | -arch | arm64 | -mmacosx-version-min=*) ;;
+        *) set -- "$@" "$argument" ;;
+    esac
+done
+# Asked for its version, Zig leaves an empty a.o where it is run.
+if [ "${1:-}" = --version ]; then
+    cd /tmp
+fi
+zig=$(ls -d /zig/*/ | tail -n 1)
+exec "${zig}zig" cc -target aarch64-macos "$@"

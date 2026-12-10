@@ -1,0 +1,85 @@
+#!/bin/sh
+# Runs cargo in the build container, with the source trees mounted:
+#   dev/cargo build --release
+#   dev/cargo windows   (the release for Windows, in target/x86_64-pc-windows-gnu/release)
+#   dev/cargo macos     (only checks that it compiles for macOS)
+#   dev/cargo check-all        (fmt --check, clippy without warnings, tests,
+#                               the portable crates built for Windows, and a
+#                               warning for files over 400 lines)
+# libghostty-vt comes from dev/libghostty-vt, which builds its pinned release.
+set -eu
+here=$(cd "$(dirname "$0")/.." && pwd)
+# Tagged by the Containerfile, so that changing it builds the image again.
+image=localhost/telier-build:$(sha256sum "$here/dev/Containerfile" | cut -c1-12)
+if ! podman image exists "$image"; then
+    podman build -t "$image" -f "$here/dev/Containerfile" "$here/dev"
+fi
+mkdir -p "$HOME/.cache/telier/cargo" "$HOME/.cache/telier/cargo-git"
+# OPCP_LIB=<opcp-lib> builds against a local opcp-lib instead of the
+# opcp-rs of Cargo.toml (a [patch], which Cargo.lock records until the next
+# build without it).
+cargo_config=$HOME/.cache/telier/cargo-config.toml
+if [ -n "${OPCP_LIB:-}" ]; then
+    {
+        echo '[patch."https://github.com/open-program-communication-protocol/opcp-rs"]'
+        for crate in opcp-core opcp-http-unix opcp-desktop; do
+            echo "$crate = { path = \"/opcp-lib/rust/crates/$crate\" }"
+        done
+    } >"$cargo_config"
+    opcp_mount="-v $(cd "$OPCP_LIB" && pwd):/opcp-lib:Z"
+else
+    : >"$cargo_config"
+    opcp_mount=
+fi
+"$here/dev/cef"
+# The crates that must build on every system: the core ones and the
+# adapters that already know each system (or need nothing of one).
+portable="-p color-theme -p panel-protocol -p workbench -p pixel-canvas -p terminal-core -p files-core -p file-icons -p history-core -p web-core -p web-engine-protocol \
+    -p folder-watching -p system-folders -p settings -p workbench-files -p icon-packs"
+# Without the web pane, which macOS does not have yet.
+everywhere="-p telier -p terminal-panel -p text-panel -p diff-panel -p files-panel -p history-panel \
+    -p settings-panel -p workshop-panel"
+for_windows="$everywhere -p web-panel -p web-engine-cef"
+# libghostty-vt for this system, and the cross folder for another one.
+native_vt=$("$here/dev/libghostty-vt")
+other_ghostty() {
+    "$here/dev/libghostty-vt" "$1" >/dev/null
+}
+run() {
+    podman run --rm \
+        -v "$(dirname "$native_vt")":/cross:ro,z -v "$HOME/.cache/telier/zig":/zig:ro,z \
+        -v "$here":/src:Z \
+        $opcp_mount -v "$cargo_config":/usr/local/cargo/config.toml:ro,Z \
+        -v "$HOME/.cache/telier/cargo":/usr/local/cargo/registry:Z \
+        -v "$HOME/.cache/telier/cargo-git":/usr/local/cargo/git:Z \
+        -v "$native_vt":/ghostty:ro,z \
+        -v "$HOME/.cache/telier/cef":/cef:ro,z -e CEF_PATH=/cef \
+        -w /src "$image" "$@"
+}
+if [ "${1:-}" = check-all ]; then
+    run sh -c "cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test \
+        && cargo check --target x86_64-pc-windows-gnu $portable"
+    other_ghostty x86_64-windows-gnu
+    # shellcheck disable=SC2086
+    "$here/dev/cef" windows
+    run env GHOSTTY_DIR=/cross/x86_64-windows-gnu \
+        cargo clippy --target x86_64-pc-windows-gnu --all-targets $for_windows -- -D warnings
+    "$here/dev/cargo" macos
+    # A warning, not a failure: a long file is worth a look.
+    find "$here/crates" -name '*.rs' -exec wc -l {} + | awk -v base="$here/" \
+        '$2 != "total" && $1 > 400 { sub(base, "", $2); print "warning: " $2 " has " $1 " lines (more than 400)" }'
+elif [ "${1:-}" = windows ]; then
+    other_ghostty x86_64-windows-gnu
+    # shellcheck disable=SC2086
+    "$here/dev/cef" windows
+    run env GHOSTTY_DIR=/cross/x86_64-windows-gnu \
+        cargo build --release --target x86_64-pc-windows-gnu $for_windows
+elif [ "${1:-}" = macos ]; then
+    other_ghostty aarch64-macos
+    # shellcheck disable=SC2086
+    run env GHOSTTY_DIR=/cross/aarch64-macos ZIG_GLOBAL_CACHE_DIR=/tmp/zigcache \
+        CC_aarch64_apple_darwin=/src/dev/zig-cc AR_aarch64_apple_darwin=ar SDKROOT=/ \
+        cargo check --target aarch64-apple-darwin $everywhere
+else
+    run cargo "$@"
+fi

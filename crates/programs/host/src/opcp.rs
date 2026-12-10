@@ -1,0 +1,522 @@
+//! Telier on OPCP: the host publishes as an instance of [`PROGRAM`], so that
+//! any program can deliver content to it. Its targets are the panes that
+//! accept content, with what each one said it accepts.
+//!
+//! - Without a target, each item opens in a new text pane.
+//! - With a target, the single item replaces what that pane shows.
+//!
+//! It also declares operations for other programs, such as an agent, to
+//! call ([`Action`]): `open` a file or folder, `list_panes` and
+//! `insert_text` into a pane. The defaults of OPCP apply: a sender of the
+//! same user that is not confined may call them; to any other the window
+//! asks first.
+//!
+//! The processes that the host launches as its panes get `OPCP_PARENT`, so
+//! that a sender inside the terminal reaches this instance first.
+//!
+//! The receiver runs on a Tokio runtime of its own and asks the host, which
+//! runs the window loop, through [`Request`].
+
+use bytes::Bytes;
+use opcp_desktop::core::{
+    Admission, Bytes as ContentBytes, Call, Content, Error, Manifest, MediaRange, Object, Op, Program, ProgramId,
+    Receiver, Target, TargetId,
+};
+use opcp_desktop::{media_type_of, Caller, Desktop, Limits, SharedMimeInfo, PARENT_VAR};
+use panel_protocol::PaneInfo;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::io::{self, Read, Write};
+use std::os::fd::OwnedFd;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::runtime::Handle;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+
+pub use crate::opcp_request::{Delivered, Request};
+
+/// The program identifier of telier.
+pub const PROGRAM: &str = "io.github.rafa-capilla.telier";
+
+/// What the host accepts without a target: what a new text pane shows.
+const ACCEPTS: &str = "text/*";
+
+/// Most bytes read from a handle.
+const MAX_HANDLE_READ: u64 = 64 * 1024 * 1024;
+
+/// An operation that a program calls, with its arguments read.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Action {
+    Open { path: PathBuf },
+    ListPanes,
+    Insert { text: String, pane: Option<String> },
+}
+
+#[derive(Deserialize)]
+struct OpenArguments {
+    path: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct InsertArguments {
+    text: String,
+    #[serde(default)]
+    pane: Option<String>,
+}
+
+impl Action {
+    /// The action of a call of `operation` with `arguments`: `invalid` for
+    /// arguments that do not say what the operation needs, `unsupported`
+    /// for an operation that telier does not declare.
+    pub fn of_call(operation: &str, arguments: Object) -> Result<Self, Error> {
+        let arguments = Value::Object(arguments);
+        let invalid = |error: serde_json::Error| Error::invalid(error.to_string());
+        match operation {
+            "open" => {
+                let OpenArguments { path } = serde_json::from_value(arguments).map_err(invalid)?;
+                if !path.is_absolute() {
+                    return Err(Error::invalid("the path is not absolute"));
+                }
+                Ok(Action::Open { path })
+            }
+            "list_panes" => Ok(Action::ListPanes),
+            "insert_text" => {
+                let InsertArguments { text, pane } = serde_json::from_value(arguments).map_err(invalid)?;
+                Ok(Action::Insert { text, pane })
+            }
+            other => Err(Error::unsupported(format!("operation {other}"))),
+        }
+    }
+}
+
+/// The operations that telier declares, as its manifest says them.
+fn operations() -> Value {
+    let pane_result = json!({
+        "type": "object",
+        "properties": {"pane": {"type": "string", "description": "The address of the pane, as list_panes gives it."}},
+        "required": ["pane"],
+    });
+    json!([
+        {
+            "name": "open",
+            "title": "Open a file or folder",
+            "description": "Shows a file or a folder in telier and gives the focus to the pane that shows it: a file in the pane of the workspace with the focus that shows its type and had the focus last, or else in a new pane of the kind that shows it (text, Markdown, web pages, diffs…); a folder in a new Files pane.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"path": {"type": "string", "description": "Absolute path of the file or folder."}},
+                "required": ["path"],
+            },
+            "output_schema": pane_result,
+        },
+        {
+            "name": "list_panes",
+            "title": "List the panes",
+            "description": "The panes open in this telier window, workspace by workspace and in reading order, and the address of the one with the focus. A pane's address names it in insert_text and as a target of deliver.",
+            "read_only": true,
+            "output_schema": {
+                "type": "object",
+                "properties": {
+                    "panes": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "pane": {"type": "string", "description": "Its name in its workspace."},
+                                "address": {"type": "string", "description": "project:workspace:pane, the project empty for a workspace without one."},
+                                "kind": {"type": "string", "description": "terminal, text, files, web…"},
+                                "title": {"type": "string", "description": "What it shows: the file of a text pane, otherwise its kind."},
+                                "accepts": {"type": "array", "items": {"type": "string"}, "description": "Media ranges of the content it takes."},
+                                "width": {"type": "number"},
+                                "height": {"type": "number"},
+                                "workspace": {"type": "string"},
+                            },
+                            "required": ["pane", "address", "kind", "title"],
+                        },
+                    },
+                    "focus": {"type": ["string", "null"], "description": "The address of the pane with the focus."},
+                },
+                "required": ["panes"],
+            },
+        },
+        {
+            "name": "insert_text",
+            "title": "Insert text in a pane",
+            "description": "Gives text to a pane as if the user pasted it: a terminal gets it at its prompt, a text pane at its cursor. In a terminal whose shell takes pastes as such (bash 5.1 and later, zsh, fish), nothing runs until the user presses Enter; in one that does not, a newline runs the line.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "pane": {"type": "string", "description": "The address of the pane, as list_panes gives it; the one with the focus if absent."},
+                },
+                "required": ["text"],
+            },
+            "output_schema": pane_result,
+        },
+    ])
+}
+
+/// The manifest, with the current executable as `exec`. It is launched
+/// through `systemd-run` so that it does not inherit the environment of the
+/// sender.
+pub fn manifest() -> io::Result<serde_json::Value> {
+    let executable = std::env::current_exe()?;
+    Ok(serde_json::json!({
+        "id": PROGRAM,
+        "name": "telier",
+        "accepts": [ACCEPTS],
+        "operations": operations(),
+        "exec": ["systemd-run", "--user", "--collect", executable.to_string_lossy()],
+    }))
+}
+
+/// The published instance and its unlisted endpoint, served by a task.
+/// Dropping it stops the task, which removes their sockets.
+pub struct Published {
+    runtime: Handle,
+    stop: Option<oneshot::Sender<()>>,
+    served: Option<JoinHandle<()>>,
+    parent: PathBuf,
+    received: PathBuf,
+}
+
+impl Published {
+    /// Publishes and starts serving on `runtime`. `ask` hands a request to
+    /// the host and answers false when the host is gone. Content that does
+    /// not come as a local file is saved in `received`.
+    pub fn start(
+        runtime: Handle,
+        ask: impl Fn(Request) -> bool + Send + Sync + 'static,
+        received: PathBuf,
+    ) -> io::Result<Self> {
+        let _guard = runtime.enter();
+        let desktop = Desktop::default();
+        let program = ProgramId::new(PROGRAM).map_err(|error| io::Error::other(error.to_string()))?;
+        let instance = desktop.publish(&program)?;
+        let unlisted = instance.unlisted()?;
+        let parent = unlisted.path().to_owned();
+        let described = Manifest::from_json(&manifest()?).map_err(|error| io::Error::other(error.to_string()))?;
+        let host = Arc::new(Host {
+            ask: Box::new(ask),
+            manifest: described,
+            accepts: vec![MediaRange::parse(ACCEPTS).expect("valid media range")],
+            hierarchy: desktop.hierarchy().clone(),
+            received: received.clone(),
+            next: AtomicU64::new(0),
+        });
+        eprintln!("telier: published as {PROGRAM}/{}", instance.id());
+        let (stop, stopped) = oneshot::channel();
+        let served = runtime.spawn(async move {
+            let served = tokio::select! {
+                result = instance.serve(host.clone(), Limits::default()) => result,
+                result = unlisted.serve(host, Limits::default()) => result,
+                _ = stopped => Ok(()),
+            };
+            if let Err(error) = served {
+                eprintln!("telier: OPCP: {error}");
+            }
+            // The unlisted endpoint first, then the instance.
+            drop(unlisted);
+            drop(instance);
+        });
+        Ok(Self { runtime, stop: Some(stop), served: Some(served), parent, received })
+    }
+
+    /// Sets `OPCP_PARENT` in a process that the host launches as a pane.
+    /// The variable that tells a panel which instance launched it.
+    pub fn parent_variable(&self) -> (&'static str, PathBuf) {
+        (PARENT_VAR, self.parent.clone())
+    }
+}
+
+impl Drop for Published {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(served) = self.served.take() {
+            // The timer is made inside the runtime.
+            let _ = self.runtime.block_on(async { tokio::time::timeout(Duration::from_secs(1), served).await });
+        }
+        let _ = std::fs::remove_dir_all(&self.received);
+    }
+}
+
+struct Host {
+    ask: Box<dyn Fn(Request) -> bool + Send + Sync>,
+    /// What `describe` gives.
+    manifest: Manifest,
+    accepts: Vec<MediaRange>,
+    hierarchy: SharedMimeInfo,
+    received: PathBuf,
+    next: AtomicU64,
+}
+
+impl Host {
+    /// Asks the host, which answers with `reply`.
+    async fn host<T>(&self, request: impl FnOnce(oneshot::Sender<T>) -> Request) -> Result<T, Error> {
+        let (reply, answer) = oneshot::channel();
+        if !(self.ask)(request(reply)) {
+            return Err(Error::failed("telier is closing"));
+        }
+        answer.await.map_err(|_| Error::failed("telier is closing"))
+    }
+
+    async fn panes(&self) -> Result<Vec<Target>, Error> {
+        let list = self.host(|reply| Request::Panes { reply }).await?;
+        Ok(list.panes.into_iter().filter_map(target).collect())
+    }
+
+    /// A local file with the content of `item`: its own file when it is a
+    /// local one, otherwise a new file in `received`.
+    async fn file_of(&self, item: Content<Bytes, OwnedFd>) -> Result<(PathBuf, bool), Error> {
+        let local = item.location().and_then(|location| local_path(location.as_str())).filter(|path| path.is_file());
+        let name = item
+            .filename()
+            .and_then(|file_name| {
+                Path::new(file_name.as_str()).file_name().map(|name| name.to_string_lossy().into_owned())
+            })
+            .map(|name| {
+                name.chars().map(|character| if character.is_control() { '_' } else { character }).collect::<String>()
+            })
+            .filter(|name| !name.is_empty() && !name.starts_with('.'))
+            .or_else(|| {
+                local.as_ref().and_then(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned())
+            })
+            .unwrap_or_else(|| "content.txt".to_string());
+        let bytes: Vec<u8> = match item.into_bytes() {
+            None | Some(ContentBytes::Handle(_)) if local.is_some() => return Ok((local.unwrap(), false)),
+            None => return Err(Error::failed("only local files can be shown")),
+            Some(ContentBytes::Text(text)) => text.into_bytes(),
+            Some(ContentBytes::Data(data)) => data.to_vec(),
+            Some(ContentBytes::Handle(handle)) => tokio::task::spawn_blocking(move || {
+                let mut bytes = Vec::new();
+                std::fs::File::from(handle).take(MAX_HANDLE_READ).read_to_end(&mut bytes).map(|_| bytes)
+            })
+            .await
+            .map_err(|_| Error::failed("reading the handle failed"))?
+            .map_err(|error| Error::failed(format!("reading the handle: {error}")))?,
+        };
+        let number = self.next.fetch_add(1, Ordering::Relaxed);
+        let folder = self.received.join(number.to_string());
+        let path = folder.join(name);
+        let saved = std::fs::create_dir_all(&folder).and_then(|_| {
+            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+            file.write_all(&bytes)
+        });
+        saved.map_err(|error| Error::failed(format!("saving the content: {error}")))?;
+        Ok((path, true))
+    }
+}
+
+impl Receiver<Caller, Bytes, OwnedFd> for Host {
+    fn implements(&self, _caller: &Caller, operation: &Op<'_>) -> bool {
+        match operation {
+            Op::Call(name) => self.manifest.operation(name.as_str()).is_some(),
+            Op::Describe | Op::Targets | Op::Deliver => true,
+        }
+    }
+
+    fn admit(&self, caller: &Caller, _request: &Admission<'_>) -> Result<(), Error> {
+        if !caller.peer.same_user {
+            return Err(Error::denied("user not allowed"));
+        }
+        Ok(())
+    }
+
+    /// The window asks, with the program of the sender or, without one,
+    /// its executable.
+    async fn ask(&self, caller: &Caller, operation: &Op<'_>) -> bool {
+        let sender = match (&caller.peer.program, &caller.peer.exe) {
+            (Program::Known(program), _) => program.as_str().to_string(),
+            (Program::Unknown, Some(executable)) => executable.display().to_string(),
+            (Program::Unknown, None) => "A program".to_string(),
+        };
+        let operation = match operation {
+            Op::Call(name) => self.manifest.operation(name.as_str()).and_then(|declared| declared.title.clone()),
+            _ => None,
+        }
+        .unwrap_or_else(|| operation.to_string());
+        self.host(|reply| Request::Permit { sender, operation, reply }).await.unwrap_or(false)
+    }
+
+    async fn describe(&self, _caller: &Caller) -> Result<Manifest, Error> {
+        Ok(self.manifest.clone())
+    }
+
+    async fn call(&self, _caller: &Caller, request: Call<Bytes, OwnedFd>) -> Result<Object, Error> {
+        let (operation, arguments, _) = request.into_parts();
+        let shown = |result: Result<String, String>| result.map(|pane| json!({ "pane": pane })).map_err(Error::failed);
+        let result = match Action::of_call(operation.as_str(), arguments)? {
+            Action::ListPanes => {
+                let list = self.host(|reply| Request::Panes { reply }).await?;
+                serde_json::to_value(list).map_err(|error| Error::failed(error.to_string()))?
+            }
+            Action::Open { path } => {
+                let media_type = media_type_of(&path, &self.hierarchy)
+                    .map_err(|error| Error::failed(format!("{}: {error}", path.display())))?
+                    .to_string();
+                shown(self.host(|reply| Request::Open { path, media_type, reply }).await?)?
+            }
+            Action::Insert { text, pane } => shown(self.host(|reply| Request::Insert { text, pane, reply }).await?)?,
+        };
+        match result {
+            Value::Object(object) => Ok(object),
+            _ => Err(Error::failed("the result is not an object")),
+        }
+    }
+
+    async fn targets(&self, _caller: &Caller) -> Result<Vec<Target>, Error> {
+        self.panes().await
+    }
+
+    async fn deliver(&self, _caller: &Caller, request: opcp_desktop::IncomingDeliver) -> Result<(), Error> {
+        let (pane, accepts) = match request.target() {
+            Some(_) => match request.target_in(&self.panes().await?)? {
+                Some(target) => (Some(target.id.as_str().to_string()), target.accepts.clone()),
+                None => (None, self.accepts.clone()),
+            },
+            None => (None, self.accepts.clone()),
+        };
+        // All or nothing: check every item before taking any.
+        if let Some(content) = request
+            .content()
+            .iter()
+            .find(|item| !accepts.iter().any(|range| range.matches_in(item.media_type(), &self.hierarchy)))
+        {
+            return Err(Error::not_accepted(format!("{} is not accepted", content.media_type())));
+        }
+        if pane.is_some() && request.content().len() > 1 {
+            return Err(Error::failed("a pane shows one item"));
+        }
+        let mut files = Vec::new();
+        let mut saved = Vec::new();
+        for item in request.into_content() {
+            let media_type = item.media_type().to_string();
+            match self.file_of(item).await {
+                Ok((path, new)) => {
+                    if new {
+                        saved.push(path.clone());
+                    }
+                    files.push(Delivered { path, media_type });
+                }
+                Err(error) => {
+                    saved.iter().for_each(|path| drop(std::fs::remove_file(path)));
+                    return Err(error);
+                }
+            }
+        }
+        let shown = match self.host(|reply| Request::Show { pane, files, reply }).await {
+            Ok(shown) => shown,
+            Err(error) => Err(error.to_string()),
+        };
+        shown.map_err(|error| {
+            saved.iter().for_each(|path| drop(std::fs::remove_file(path)));
+            Error::failed(error)
+        })
+    }
+}
+
+/// The OPCP target of a pane, if it accepts some content. Ranges that do
+/// not parse are skipped.
+fn target(pane: PaneInfo) -> Option<Target> {
+    let accepts: Vec<MediaRange> = pane.accepts.iter().filter_map(|range| MediaRange::parse(range).ok()).collect();
+    if accepts.is_empty() {
+        return None;
+    }
+    // Named as the address reads, with what it shows.
+    let place = pane.address.split(':').filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" › ");
+    let name = match pane.title == pane.kind || pane.title == pane.pane {
+        true => place,
+        false => format!("{place} · {}", pane.title),
+    };
+    Some(Target::new(TargetId::new(pane.address).ok()?, name, accepts))
+}
+
+/// The path of a `file:` URI on this device, percent-decoded.
+fn local_path(uri: &str) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let rest = uri.strip_prefix("file:").or_else(|| uri.strip_prefix("FILE:"))?;
+    let path = match rest.strip_prefix("//") {
+        Some(rest) => {
+            let slash = rest.find('/')?;
+            let host = &rest[..slash];
+            if !(host.is_empty() || host.eq_ignore_ascii_case("localhost")) {
+                return None;
+            }
+            &rest[slash..]
+        }
+        None if rest.starts_with('/') => rest,
+        None => return None,
+    };
+    let path = path.split(['?', '#']).next()?;
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let hex = bytes.get(index + 1..index + 3)?;
+            let hex = std::str::from_utf8(hex).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    Some(PathBuf::from(std::ffi::OsString::from_vec(out)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{local_path, manifest, Action};
+    use opcp_desktop::core::{ErrorCode, Manifest, Object};
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    fn arguments(value: serde_json::Value) -> Object {
+        value.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn calls_read_as_actions() {
+        let open = Action::of_call("open", arguments(json!({"path": "/home/a/notes.md"})));
+        assert_eq!(open, Ok(Action::Open { path: PathBuf::from("/home/a/notes.md") }));
+        let code = |result: Result<Action, opcp_desktop::core::Error>| result.unwrap_err().code;
+        assert_eq!(code(Action::of_call("open", arguments(json!({"path": "notes.md"})))), ErrorCode::Invalid);
+        assert_eq!(code(Action::of_call("open", arguments(json!({})))), ErrorCode::Invalid);
+        assert_eq!(Action::of_call("list_panes", Object::new()), Ok(Action::ListPanes));
+        let insert = Action::of_call("insert_text", arguments(json!({"text": "ls", "pane": ":w:terminal-1"})));
+        assert_eq!(insert, Ok(Action::Insert { text: "ls".into(), pane: Some(":w:terminal-1".into()) }));
+        assert_eq!(code(Action::of_call("insert_text", arguments(json!({"text": 3})))), ErrorCode::Invalid);
+        assert_eq!(code(Action::of_call("other", Object::new())), ErrorCode::Unsupported);
+    }
+
+    /// Every operation that the manifest declares is valid, and is one
+    /// that a call reads.
+    #[test]
+    fn the_manifest_declares_the_actions() {
+        let manifest = manifest().unwrap();
+        let declared = manifest["operations"].as_array().unwrap().len();
+        let read = Manifest::from_json(&manifest).unwrap();
+        assert_eq!(read.operations.len(), declared);
+        for operation in &read.operations {
+            let readable = match Action::of_call(operation.name.as_str(), Object::new()) {
+                Ok(_) => true,
+                Err(error) => error.code == ErrorCode::Invalid,
+            };
+            assert!(readable, "{}", operation.name);
+        }
+    }
+
+    #[test]
+    fn file_uris() {
+        assert_eq!(local_path("file:///home/a/b%20c.md"), Some(PathBuf::from("/home/a/b c.md")));
+        assert_eq!(local_path("file://localhost/x"), Some(PathBuf::from("/x")));
+        assert_eq!(local_path("file:/x%2"), None);
+        assert_eq!(local_path("file://otro/x"), None);
+        assert_eq!(local_path("https://a/b"), None);
+    }
+}

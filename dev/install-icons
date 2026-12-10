@@ -1,0 +1,18 @@
+#!/bin/sh
+# Installs the icon for the user's desktop: the drawings by hand at 16 and
+# 32 pixels, and the one with bricks at 64, 128 and in between.
+set -eu
+assets=$(cd "$(dirname "$0")/../assets" && pwd)
+name=io.github.rafa-capilla.telier
+icons=${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor
+install -Dm644 "$assets/$name.svg" "$icons/scalable/apps/$name.svg"
+for size in 16 32; do
+    mkdir -p "$icons/${size}x$size/apps"
+    rsvg-convert "$assets/$name.$size.svg" -o "$icons/${size}x$size/apps/$name.png"
+done
+for size in 64 128; do
+    mkdir -p "$icons/${size}x$size/apps"
+    rsvg-convert -w "$size" -h "$size" "$assets/$name.svg" -o "$icons/${size}x$size/apps/$name.png"
+done
+touch "$icons"
+if command -v kbuildsycoca6 > /dev/null; then kbuildsycoca6 2> /dev/null; fi

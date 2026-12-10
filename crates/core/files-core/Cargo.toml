@@ -1,0 +1,16 @@
+[package]
+name = "files-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+color-theme.workspace = true
+file-icons.workspace = true
+panel-protocol.workspace = true
+pixel-canvas.workspace = true
+fontdue.workspace = true
+
+[lints]
+workspace = true

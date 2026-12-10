@@ -1,0 +1,31 @@
+[package]
+name = "text-panel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "telier-text"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+panel-toolkit.workspace = true
+pixel-canvas.workspace = true
+system-fonts.workspace = true
+fontdue.workspace = true
+text-core.workspace = true
+panel-protocol.workspace = true
+color-theme.workspace = true
+content-sending.workspace = true
+notify.workspace = true
+syntax-highlighting.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+system-folders.workspace = true
+web-toolbar.workspace = true
+file-choosing.workspace = true
+
+[lints]
+workspace = true
