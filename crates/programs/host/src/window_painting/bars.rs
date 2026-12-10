@@ -363,9 +363,10 @@ pub(super) fn paint_cell_grid(window: &mut Pixels, (grid, cell): (Rect, u32), pa
 
 /// Telier's icon in the [`icon_square`] of `container`, in the colour of
 /// the bar's text: the biggest drawing by hand that fits, a whole number of
-/// times larger so that its pixels stay sharp, in the middle.
+/// times larger so that its pixels stay sharp, in the middle. The drawings
+/// have a margin of their own, so they fit [`with_margin`], as the others.
 fn paint_app_icon(window: &mut Pixels, container: Rect, palette: &Palette) {
-    let square = icon_square(container);
+    let square = with_margin(icon_square(container));
     let side = square.width;
     let (svg, size) = APP_ICONS.into_iter().find(|&(_, size)| size <= side).unwrap_or(APP_ICONS[1]);
     let times = (side / size).max(1);
