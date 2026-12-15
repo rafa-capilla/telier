@@ -6,8 +6,9 @@
 //! - With a target, the single item replaces what that pane shows.
 //!
 //! It also declares operations for other programs, such as an agent, to
-//! call ([`Action`]): `open` a file or folder, `list_panes` and
-//! `insert_text` into a pane. The defaults of OPCP apply: a sender of the
+//! call ([`Action`]): `open` a file or folder, `list_panes`, `read_pane`
+//! (what a pane shows, as content of the result) and `insert_text` into a
+//! pane. The defaults of OPCP apply: a sender of the
 //! same user that is not confined may call them; to any other the window
 //! asks first.
 //!
@@ -17,13 +18,14 @@
 //! The receiver runs on a Tokio runtime of its own and asks the host, which
 //! runs the window loop, through [`Request`].
 
+use base64::prelude::{Engine, BASE64_STANDARD};
 use bytes::Bytes;
 use opcp_desktop::core::{
-    Admission, Bytes as ContentBytes, Call, Content, Error, Manifest, MediaRange, Object, Op, Program, ProgramId,
-    Receiver, Target, TargetId,
+    Admission, Bytes as ContentBytes, Call, Content, Error, Manifest, MediaRange, MediaType, Object, Op, Pointer,
+    Program, ProgramId, Receiver, Reply, Target, TargetId,
 };
-use opcp_desktop::{media_type_of, Caller, Desktop, Limits, SharedMimeInfo, PARENT_VAR};
-use panel_protocol::PaneInfo;
+use opcp_desktop::{media_type_of, Caller, Desktop, Limits, OutgoingReply, SharedMimeInfo, PARENT_VAR};
+use panel_protocol::{Copied, PaneInfo};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{self, Read, Write};
@@ -53,6 +55,15 @@ pub enum Action {
     Open { path: PathBuf },
     ListPanes,
     Insert { text: String, pane: Option<String> },
+    Read { pane: Option<String>, types: Vec<String> },
+}
+
+#[derive(Deserialize)]
+struct ReadArguments {
+    #[serde(default)]
+    pane: Option<String>,
+    #[serde(default)]
+    types: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -83,6 +94,10 @@ impl Action {
                 Ok(Action::Open { path })
             }
             "list_panes" => Ok(Action::ListPanes),
+            "read_pane" => {
+                let ReadArguments { pane, types } = serde_json::from_value(arguments).map_err(invalid)?;
+                Ok(Action::Read { pane, types })
+            }
             "insert_text" => {
                 let InsertArguments { text, pane } = serde_json::from_value(arguments).map_err(invalid)?;
                 Ok(Action::Insert { text, pane })
@@ -90,6 +105,29 @@ impl Action {
             other => Err(Error::unsupported(format!("operation {other}"))),
         }
     }
+}
+
+/// The result of `read_pane`: the address of the pane, and at `/content`
+/// what it gave, as text if it is text, or else as bytes.
+fn read_reply(pane: String, copied: Copied) -> Result<OutgoingReply, Error> {
+    let failed = |error: &dyn std::fmt::Display| Error::failed(error.to_string());
+    let content = match copied {
+        Copied::Text { text } => Content::text(MediaType::parse("text/plain").map_err(|error| failed(&error))?, text),
+        Copied::Bytes { media_type, data } => {
+            let media_type = MediaType::parse(&media_type).map_err(|error| failed(&error))?;
+            let bytes = BASE64_STANDARD.decode(data).map_err(|error| failed(&error))?;
+            match String::from_utf8(bytes) {
+                Ok(text) if media_type.as_str().starts_with("text/") => Content::text(media_type, text),
+                Ok(text) => Content::data(media_type, Bytes::from(text.into_bytes())),
+                Err(error) => Content::data(media_type, Bytes::from(error.into_bytes())),
+            }
+        }
+    }
+    .map_err(|error| failed(&error))?;
+    let mut result = Object::new();
+    result.insert("pane".into(), Value::String(pane));
+    let pointer = Pointer::parse("/content").map_err(|error| failed(&error))?;
+    Reply::new(result).and_then(|reply| reply.attach(pointer, content)).map_err(|error| failed(&error))
 }
 
 /// The operations that telier declares, as its manifest says them.
@@ -129,6 +167,7 @@ fn operations() -> Value {
                                 "kind": {"type": "string", "description": "terminal, text, files, web…"},
                                 "title": {"type": "string", "description": "What it shows: the file of a text pane, otherwise its kind."},
                                 "accepts": {"type": "array", "items": {"type": "string"}, "description": "Media ranges of the content it takes."},
+                                "gives": {"type": "array", "items": {"type": "string"}, "description": "Media types it gives what it shows in, through read_pane."},
                                 "width": {"type": "number"},
                                 "height": {"type": "number"},
                                 "workspace": {"type": "string"},
@@ -139,6 +178,27 @@ fn operations() -> Value {
                     "focus": {"type": ["string", "null"], "description": "The address of the pane with the focus."},
                 },
                 "required": ["panes"],
+            },
+        },
+        {
+            "name": "read_pane",
+            "title": "Read a pane",
+            "description": "What a pane shows, as content: in the first type that the pane gives (its gives in list_panes) that types take, as its panel gives it, or else a PNG of the pane as it looks, if types take image/png or there are none.",
+            "read_only": true,
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "pane": {"type": "string", "description": "The address of the pane, as list_panes gives it; the one with the focus if absent."},
+                    "types": {"type": "array", "items": {"type": "string"}, "description": "Media ranges wanted (image/png, image/*…), the first preferred; any if absent."},
+                },
+            },
+            "output_schema": {
+                "type": "object",
+                "properties": {
+                    "pane": {"type": "string", "description": "The address of the pane."},
+                    "content": {"type": "object", "description": "A content item: text in it, or bytes as data."},
+                },
+                "required": ["pane", "content"],
             },
         },
         {
@@ -346,7 +406,7 @@ impl Receiver<Caller, Bytes, OwnedFd> for Host {
         Ok(self.manifest.clone())
     }
 
-    async fn call(&self, _caller: &Caller, request: Call<Bytes, OwnedFd>) -> Result<Object, Error> {
+    async fn call(&self, _caller: &Caller, request: Call<Bytes, OwnedFd>) -> Result<OutgoingReply, Error> {
         let (operation, arguments, _) = request.into_parts();
         let shown = |result: Result<String, String>| result.map(|pane| json!({ "pane": pane })).map_err(Error::failed);
         let result = match Action::of_call(operation.as_str(), arguments)? {
@@ -361,9 +421,14 @@ impl Receiver<Caller, Bytes, OwnedFd> for Host {
                 shown(self.host(|reply| Request::Open { path, media_type, reply }).await?)?
             }
             Action::Insert { text, pane } => shown(self.host(|reply| Request::Insert { text, pane, reply }).await?)?,
+            Action::Read { pane, types } => {
+                let (pane, copied) =
+                    self.host(|reply| Request::Read { pane, types, reply }).await?.map_err(Error::failed)?;
+                return read_reply(pane, copied);
+            }
         };
         match result {
-            Value::Object(object) => Ok(object),
+            Value::Object(object) => Ok(object.into()),
             _ => Err(Error::failed("the result is not an object")),
         }
     }
@@ -471,8 +536,10 @@ fn local_path(uri: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{local_path, manifest, Action};
+    use super::{local_path, manifest, read_reply, Action, ContentBytes};
+    use base64::prelude::{Engine, BASE64_STANDARD};
     use opcp_desktop::core::{ErrorCode, Manifest, Object};
+    use panel_protocol::Copied;
     use serde_json::json;
     use std::path::PathBuf;
 
@@ -492,6 +559,23 @@ mod tests {
         assert_eq!(insert, Ok(Action::Insert { text: "ls".into(), pane: Some(":w:terminal-1".into()) }));
         assert_eq!(code(Action::of_call("insert_text", arguments(json!({"text": 3})))), ErrorCode::Invalid);
         assert_eq!(code(Action::of_call("other", Object::new())), ErrorCode::Unsupported);
+        let read = Action::of_call("read_pane", arguments(json!({"pane": "board", "types": ["image/png"]})));
+        assert_eq!(read, Ok(Action::Read { pane: Some("board".into()), types: vec!["image/png".into()] }));
+        assert_eq!(Action::of_call("read_pane", Object::new()), Ok(Action::Read { pane: None, types: vec![] }));
+    }
+
+    /// Text as text; other bytes, as data.
+    #[test]
+    fn what_a_pane_gives_as_a_result() {
+        let text = Copied::Bytes { media_type: "text/plain".into(), data: BASE64_STANDARD.encode("$ ls") };
+        let reply = read_reply(":1:shell".into(), text).unwrap();
+        assert_eq!(reply.result()["pane"], ":1:shell");
+        let content = reply.content_at("/content").expect("placed");
+        assert!(matches!(content.bytes(), Some(ContentBytes::Text(text)) if text == "$ ls"));
+        let picture = Copied::Bytes { media_type: "image/png".into(), data: BASE64_STANDARD.encode([0x89, b'P']) };
+        let reply = read_reply(":1:board".into(), picture).unwrap();
+        let content = reply.content_at("/content").expect("marked");
+        assert!(matches!(content.bytes(), Some(ContentBytes::Data(data)) if data.as_ref() == [0x89, b'P']));
     }
 
     /// Every operation that the manifest declares is valid, and is one

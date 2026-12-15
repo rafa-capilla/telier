@@ -5,10 +5,12 @@ use super::App;
 use crate::commands::{Answers, Closing};
 use crate::connections::ConnectionId;
 use crate::opcp::Request;
+use crate::panel_process::Reader;
 use crate::placement::{edge_of, placement_of, Placement};
 use crate::window_chrome::ShownPane;
+use base64::prelude::{Engine, BASE64_STANDARD};
 use panel_protocol::{
-    Clipboard, Incoming, KindList, OpenAt, Opened, PaneInfo, PaneList, Saved, ToHost, ToPanel, WorkspaceInfo,
+    Clipboard, Copied, Incoming, KindList, OpenAt, Opened, PaneInfo, PaneList, Saved, ToHost, ToPanel, WorkspaceInfo,
     WorkspaceList,
 };
 use serde_json::{json, Value};
@@ -33,7 +35,7 @@ impl App {
     }
 
     /// The pane at `address`, as `connection` reads it.
-    fn pane_named(&self, address: &str, connection: ConnectionId) -> Result<PaneKey, String> {
+    pub(super) fn pane_named(&self, address: &str, connection: ConnectionId) -> Result<PaneKey, String> {
         self.workbench.resolve(address, self.caller_place(connection))
     }
 
@@ -52,6 +54,7 @@ impl App {
                     kind: identity.kind.clone(),
                     title: process.title.clone(),
                     accepts: process.accepts.clone(),
+                    gives: process.gives.clone(),
                     width: share.width,
                     height: share.height,
                     workspace: share.workspace,
@@ -198,7 +201,7 @@ impl App {
 
     /// A panel says hello: it is connected, its requests get their answer
     /// and it gets its slot and what waited for it.
-    fn panel_said_hello(&mut self, connection: ConnectionId, pane: String, accepts: Vec<String>) {
+    fn panel_said_hello(&mut self, connection: ConnectionId, pane: String, accepts: Vec<String>, gives: Vec<String>) {
         let Some(key) = pane.parse().ok().filter(|&key| self.workbench.pane(key).is_some()) else { return };
         let Some(process) = self.panels.get_mut(key) else { return };
         if process.connection.is_some() {
@@ -207,6 +210,7 @@ impl App {
         }
         process.connection = Some(connection);
         process.accepts = accepts;
+        process.gives = gives;
         self.restore_pane(key, connection);
         let Some(process) = self.panels.get_mut(key) else { return };
         let waiting = std::mem::take(&mut process.waiting_requests);
@@ -275,6 +279,9 @@ impl App {
             let new_pane = NewPane { kind, arguments, name: name.as_deref(), folder: working_folder.as_deref() };
             return self.open_requested_pane(connection, request_id, new_pane, at.as_ref());
         }
+        if let ToHost::Read { pane, types } = message {
+            return self.read_requested_pane(connection, request_id, &pane, types);
+        }
         if let Some(result) = self.command(&message, connection, event_loop) {
             match (&request_id, result) {
                 (Some(request_id), result) => self.panels.connections.reply(connection, request_id, result),
@@ -285,11 +292,16 @@ impl App {
         }
         let from_pane = self.panels.key_of_connection(connection);
         match message {
-            ToHost::Hello { pane, accepts, version } => {
+            ToHost::Hello { pane, accepts, gives, version } => {
                 if version > panel_protocol::VERSION {
                     eprintln!("telier: pane '{pane}' speaks version {version} of the protocol, newer than this host's");
                 }
-                self.panel_said_hello(connection, pane, accepts)
+                self.panel_said_hello(connection, pane, accepts, gives)
+            }
+            ToHost::Given { request, content } => {
+                if let Some(key) = from_pane {
+                    self.pane_gave(key, request, content);
+                }
             }
             ToHost::ChoicesGet {} => self.tell_choices(connection),
             ToHost::ChoiceDelete { choice } => self.delete_choice(connection, request_id, &choice),
@@ -350,21 +362,28 @@ impl App {
                     self.keep_state(key, state);
                 }
             }
-            ToHost::ClipboardSet { text, which } => {
-                if let Some(Err(error)) = self.clipboard.as_mut().map(|clipboard| clipboard.set(which, &text)) {
+            ToHost::ClipboardSet { content, which } => {
+                let copied = self.clipboard.as_mut().map(|clipboard| match content {
+                    Copied::Text { text } => clipboard.set(which, &text),
+                    Copied::Bytes { media_type, data } => match BASE64_STANDARD.decode(data) {
+                        Ok(bytes) => clipboard.set_bytes(which, &media_type, &bytes),
+                        Err(error) => Err(format!("the bytes of {media_type} are not base64: {error}")),
+                    },
+                });
+                if let Some(Err(error)) = copied {
                     eprintln!("telier: cannot copy: {error}");
                 }
             }
-            ToHost::ClipboardGet { which } => {
-                let text = match self.clipboard.as_mut().map(|clipboard| clipboard.get(which)) {
-                    Some(Ok(text)) => text,
+            ToHost::ClipboardGet { which, types } => {
+                let content = match self.clipboard.as_mut().map(|clipboard| clipboard.get_any(which, &types)) {
+                    Some(Ok(content)) => content,
                     Some(Err(error)) => {
                         eprintln!("telier: cannot paste: {error}");
-                        String::new()
+                        Copied::Text { text: String::new() }
                     }
-                    None => String::new(),
+                    None => Copied::Text { text: String::new() },
                 };
-                self.panels.connections.send(connection, &ToPanel::Clipboard { text, which });
+                self.panels.connections.send(connection, &ToPanel::Clipboard { content, which });
             }
             ToHost::DragStart { drag, media_type } => {
                 if let Some(from) = from_pane {
@@ -411,6 +430,7 @@ impl App {
             // Done above. Each by its name, so that a new message does not
             // compile until it is done somewhere.
             ToHost::Open { .. }
+            | ToHost::Read { .. }
             | ToHost::Close { .. }
             | ToHost::List {}
             | ToHost::Kinds {}
@@ -420,6 +440,14 @@ impl App {
             | ToHost::WorkspaceList {}
             | ToHost::WorkspaceNew {}
             | ToHost::ProjectOpen { .. } => {}
+        }
+    }
+
+    /// The pane that an OPCP call names, or the one with the focus.
+    fn opcp_pane(&self, pane: Option<String>) -> Result<PaneKey, String> {
+        match pane {
+            Some(name) => self.workbench.resolve(&name, None),
+            None => self.workbench.focused_pane().ok_or_else(|| "no pane has the focus".to_string()),
         }
     }
 
@@ -438,17 +466,23 @@ impl App {
                 }
                 let _ = reply.send(shown.map(|key| self.workbench.address_of(key).unwrap_or_else(|| key.to_string())));
             }
+            Request::Read { pane, types, reply } => {
+                let key = self.opcp_pane(pane);
+                let address = key.as_ref().map_or_else(String::clone, |key| {
+                    self.workbench.address_of(*key).unwrap_or_else(|| key.to_string())
+                });
+                self.read_pane(key, types, Reader::Opcp { pane: address, reply });
+            }
             Request::Insert { text, pane, reply } => {
-                let key = match pane {
-                    Some(name) => self.workbench.resolve(&name, None),
-                    None => self.workbench.focused_pane().ok_or_else(|| "no pane has the focus".to_string()),
-                };
-                let inserted = key.and_then(|key| {
+                let inserted = self.opcp_pane(pane).and_then(|key| {
                     let connected = self.panels.get(key).is_some_and(|process| process.connection.is_some());
                     if !connected {
                         return Err(format!("pane {key} is not running"));
                     }
-                    self.panels.send_to(key, &ToPanel::Clipboard { text, which: Clipboard::Clipboard });
+                    self.panels.send_to(
+                        key,
+                        &ToPanel::Clipboard { content: Copied::Text { text }, which: Clipboard::Clipboard },
+                    );
                     Ok(self.workbench.address_of(key).unwrap_or_else(|| key.to_string()))
                 });
                 let _ = reply.send(inserted);

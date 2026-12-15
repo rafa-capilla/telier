@@ -17,7 +17,7 @@ mod shortcuts;
 #[cfg(test)]
 mod tests;
 
-pub use input::{Clipboard, KeyInput, MouseAction, MouseButton, MouseInput, ScrollInput, TextArea};
+pub use input::{Clipboard, Copied, KeyInput, MouseAction, MouseButton, MouseInput, ScrollInput, TextArea};
 pub use json_rpc::{decode, decode_reply, reply, request, send, Incoming};
 pub use messages::{
     ChoiceKind, Edge, IconLines, Loss, OpenAt, OpenChoice, PanePreview, SavedChoice, SavedWorkspace, SettingsChange,

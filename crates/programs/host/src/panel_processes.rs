@@ -113,6 +113,10 @@ impl PanelProcesses for PanelRegistry {
             let error = format!("the pane '{}' closed before it started", process.name);
             self.connections.reply(connection, &request_id, Err(error));
         }
+        for read in std::mem::take(&mut process.waiting_reads).into_values() {
+            let error = format!("the pane '{}' closed before it gave what it shows", process.name);
+            read.reader.answer(&self.connections, Err(error));
+        }
         if let Some(connection) = process.connection {
             self.connections.forget(connection);
         }

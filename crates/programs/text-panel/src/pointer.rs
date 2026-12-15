@@ -66,7 +66,7 @@ impl Text {
             MouseAction::Press if input.button == Some(MouseButton::Middle) && self.editable() => {
                 let position = self.position_at(input.x, input.y);
                 self.editor.place(position, false);
-                bus.ask(&ToHost::ClipboardGet { which: Clipboard::Primary });
+                bus.ask(&ToHost::ClipboardGet { which: Clipboard::Primary, types: vec![] });
                 true
             }
             _ => shape_changed,

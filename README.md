@@ -20,6 +20,7 @@ We follow MIMS: make it modular, stupid. Nothing is written into the host: each 
 | `diff` | Diffs and patches |
 | `git` | Branches, commits and the graph |
 | `web` | HTML, PDF and SVG (its engine, CEF, is downloaded the first time, if you agree) |
+| `draw` | A board to draw on with the mouse |
 
 Each kind is a file in `panels/`; you can add your own in `~/.config/telier/config.toml`. The panel protocol is not stable yet; the built-in panels in `crates/programs` are the examples.
 

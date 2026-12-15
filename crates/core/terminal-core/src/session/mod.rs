@@ -10,6 +10,7 @@ mod exit_line;
 mod images;
 mod keyboard;
 mod pointer;
+mod reading;
 mod search;
 #[cfg(test)]
 mod tests;
@@ -195,6 +196,11 @@ impl Session {
         self.options.on_exit = OnExit::Ask;
         self.pieces.engine.write(b"\x1b[?25h");
         self.resize_pty();
+    }
+
+    /// The text of the screen, as last drawn.
+    pub fn screen_text(&self) -> String {
+        reading::screen_text(&self.cells, self.grid.0)
     }
 
     pub fn title(&self) -> Option<String> {

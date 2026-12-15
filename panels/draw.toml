@@ -1,0 +1,13 @@
+program = "telier-draw"
+order = 50
+label = "draw"
+
+[[controls]]
+name = "copy"
+label = "Copy the drawing, or what is selected"
+icon = "copy"
+
+[[controls]]
+name = "paste"
+label = "Paste an image"
+icon = "paste"

@@ -7,7 +7,7 @@
 use crate::command::Program;
 use crate::pty::{ShellOutput, Writer};
 use crate::{resuming, TerminalPanel};
-use panel_protocol::ToHost;
+use panel_protocol::{Copied, ToHost};
 use panel_toolkit::{Loss, MouseAction, MouseInput};
 use program_resume::Resumer;
 use terminal_core::session::{AfterExit, OnExit, Request, Session, TabKey};
@@ -81,8 +81,10 @@ impl TerminalPanel {
         let mut tab_keys = Vec::new();
         for request in tab.session.take_requests() {
             match request {
-                Request::Copy { text, which } => self.to_host.push(ToHost::ClipboardSet { text, which }),
-                Request::Paste(which) => self.to_host.push(ToHost::ClipboardGet { which }),
+                Request::Copy { text, which } => {
+                    self.to_host.push(ToHost::ClipboardSet { content: Copied::Text { text }, which })
+                }
+                Request::Paste(which) => self.to_host.push(ToHost::ClipboardGet { which, types: vec![] }),
                 Request::Pointer(shape) => tab.shape = shape,
                 Request::Tab(key) => tab_keys.push(key),
                 Request::UnknownSequence(sequence) => {

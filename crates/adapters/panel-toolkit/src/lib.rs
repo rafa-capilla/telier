@@ -2,6 +2,7 @@
 //! draws and reports each frame.
 
 use anyhow::{Context, Result};
+use base64::prelude::{Engine, BASE64_STANDARD};
 pub use color_theme::{Palette, Theme};
 use local_sockets::Connection;
 use memmap2::MmapMut;
@@ -9,7 +10,7 @@ pub use panel_protocol::{
     ChoiceKind, Clipboard, Edge, IconLines, KeyInput, Loss, MouseAction, MouseButton, MouseInput, OpenChoice,
     PanePreview, SavedChoice, SavedWorkspace, ScrollInput, SettingsChange, TextArea, WindowSettings, WorkspacePreview,
 };
-use panel_protocol::{ToHost, ToPanel};
+use panel_protocol::{Copied, ToHost, ToPanel};
 use pixel_canvas::Canvas;
 use pixel_canvas::Typeface;
 pub use pixel_canvas::{ScrollBar, ScrollBarPointer};
@@ -60,6 +61,17 @@ impl Waker {
     }
 }
 
+/// What puts `bytes` of `media_type` (`image/png`…) on the clipboard, for
+/// other programs to paste.
+pub fn copying(media_type: &str, bytes: &[u8]) -> ToHost {
+    ToHost::ClipboardSet { content: in_base64(media_type, bytes), which: Clipboard::Clipboard }
+}
+
+/// `bytes` of `media_type` as they go to the host.
+fn in_base64(media_type: &str, bytes: &[u8]) -> Copied {
+    Copied::Bytes { media_type: media_type.to_string(), data: BASE64_STANDARD.encode(bytes) }
+}
+
 /// A file a panel shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Showing {
@@ -74,6 +86,16 @@ pub trait PanelApp {
     /// Media ranges this panel accepts as content, through [`PanelApp::deliver`].
     fn accepts(&self) -> Vec<&'static str> {
         vec![]
+    }
+    /// Media types this panel gives what it shows in, through
+    /// [`PanelApp::give`]: for whoever reads the pane.
+    fn gives(&self) -> Vec<&'static str> {
+        vec![]
+    }
+    /// What the panel shows, as bytes of `media_type`, one of
+    /// [`PanelApp::gives`]; none if there is nothing to give.
+    fn give(&mut self, _media_type: &str) -> Option<Vec<u8>> {
+        None
     }
     /// Whether the panel wants the window's settings, through
     /// [`PanelApp::settings`].
@@ -149,6 +171,11 @@ pub trait PanelApp {
     /// The text of a clipboard, as asked with `clipboard.get`. Returns true
     /// if a redraw is needed.
     fn clipboard(&mut self, _text: &str, _which: Clipboard, _bus: &mut Bus) -> bool {
+        false
+    }
+    /// Bytes of `media_type` from a clipboard, as asked with `types` in
+    /// `clipboard.get`. Returns true if a redraw is needed.
+    fn pasted(&mut self, _media_type: &str, _bytes: &[u8]) -> bool {
         false
     }
     fn message(&mut self, _topic: &str, _data: &Value, _from: &str) -> bool {
@@ -233,7 +260,9 @@ pub fn run(app: &mut impl PanelApp) -> Result<()> {
     let stream = Connection::connect(&socket)?;
     let mut bus = Bus { stream: stream.try_clone()? };
     let accepts = app.accepts().into_iter().map(String::from).collect();
-    panel_protocol::send(&mut bus.stream, &ToHost::Hello { pane, accepts, version: panel_protocol::VERSION })?;
+    let gives = app.gives().into_iter().map(String::from).collect();
+    let hello = ToHost::Hello { pane, accepts, gives, version: panel_protocol::VERSION };
+    panel_protocol::send(&mut bus.stream, &hello)?;
     for topic in app.subscriptions() {
         panel_protocol::send(&mut bus.stream, &ToHost::Subscribe { topic: topic.to_string() })?;
     }
@@ -331,9 +360,24 @@ pub fn run(app: &mut impl PanelApp) -> Result<()> {
                 ToPanel::Message { topic, data, from } => app.message(&topic, &data, &from),
                 ToPanel::Control { name } => app.control(&name),
                 ToPanel::Answered { tag } => app.answered(&tag),
+                ToPanel::Give { request, media_type } => {
+                    let given = app.gives().contains(&media_type.as_str()).then(|| app.give(&media_type)).flatten();
+                    let content = given.map(|bytes| in_base64(&media_type, &bytes));
+                    panel_protocol::send(&mut bus.stream, &ToHost::Given { request, content })?;
+                    false
+                }
                 ToPanel::Deliver { path, media_type, new_tab } => app.deliver(&path, media_type.as_deref(), new_tab),
                 ToPanel::DragEnd { drag, target } => app.drag_ended(drag, target.as_deref()),
-                ToPanel::Clipboard { text, which } => app.clipboard(&text, which, &mut bus),
+                ToPanel::Clipboard { content: Copied::Text { text }, which } => app.clipboard(&text, which, &mut bus),
+                ToPanel::Clipboard { content: Copied::Bytes { media_type, data }, .. } => {
+                    match BASE64_STANDARD.decode(data) {
+                        Ok(bytes) => app.pasted(&media_type, &bytes),
+                        Err(error) => {
+                            eprintln!("panel: the pasted {media_type} is not base64: {error}");
+                            false
+                        }
+                    }
+                }
                 ToPanel::Restore { state } => {
                     if let Some(state) = &state {
                         app.restore(state);

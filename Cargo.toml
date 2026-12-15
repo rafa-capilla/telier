@@ -51,11 +51,13 @@ bytes = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "signal", "time"] }
 toml = { version = "0.8", default-features = false, features = ["parse", "display"] }
 # OPCP_LIB=<opcp-lib> dev/cargo builds against a local opcp-lib instead.
-opcp-desktop = { git = "https://github.com/open-program-communication-protocol/opcp-rs", rev = "bec7c89471efc4bebae32a162cb32783b237a70f" }
+opcp-desktop = { git = "https://github.com/open-program-communication-protocol/opcp-rs", rev = "de94523ff4774502c720fac67f84cb97d1ad3cf7" }
+opcp-core = { git = "https://github.com/open-program-communication-protocol/opcp-rs", rev = "de94523ff4774502c720fac67f84cb97d1ad3cf7" }
 smithay-clipboard = "0.7.3"
 cosmic-text = "0.19.0"
 unicode-width = "0.2"
 png = "0.18.1"
+base64 = "0.22"
 cc = "1"
 # Its version says which CEF it is built with: the one that dev/cef downloads.
 cef = { version = "=158.0.0", default-features = false }

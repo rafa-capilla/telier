@@ -1,7 +1,7 @@
 //! What the OPCP receiver asks of the host, which runs the window loop.
 //! Without OPCP on a system, nothing makes one.
 
-use panel_protocol::PaneList;
+use panel_protocol::{Copied, PaneList};
 use std::path::PathBuf;
 use tokio::sync::oneshot;
 
@@ -19,6 +19,10 @@ pub enum Request {
     /// Gives text to a pane, or the one with the focus, as if it were
     /// pasted. Answers its address.
     Insert { text: String, pane: Option<String>, reply: oneshot::Sender<Result<String, String>> },
+    /// What a pane, or the one with the focus, shows, in the first type
+    /// it gives that `types` take, or else a PNG of it (as `telier pane read`).
+    /// Answers its address and what it gave.
+    Read { pane: Option<String>, types: Vec<String>, reply: oneshot::Sender<Result<(String, Copied), String>> },
     /// Asks the user whether `sender` may do `operation`: true if so.
     Permit { sender: String, operation: String, reply: oneshot::Sender<bool> },
 }

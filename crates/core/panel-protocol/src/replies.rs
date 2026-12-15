@@ -61,6 +61,9 @@ pub struct PaneInfo {
     /// Media ranges it accepts as content; empty if none (or not yet known).
     #[serde(default)]
     pub accepts: Vec<String>,
+    /// Media types it gives what it shows in (`pane.read`); empty if none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gives: Vec<String>,
     /// Its share of the window width, from 0 to 1.
     pub width: f64,
     /// Its share of the window height, from 0 to 1.

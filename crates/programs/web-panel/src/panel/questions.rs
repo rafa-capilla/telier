@@ -1,7 +1,7 @@
 //! What the page asks (`alert`, `confirm`, `prompt`…), answered with keys.
 
 use super::Web;
-use panel_protocol::ToHost;
+use panel_protocol::{Copied, ToHost};
 use panel_toolkit::{Bus, Clipboard, KeyInput};
 use web_engine_protocol::ToEngine;
 use web_toolbar::field::{Field, Outcome};
@@ -34,9 +34,9 @@ impl Web {
             (Some("Escape"), _) => !is_question,
             (_, Some((_, field))) => {
                 match field.key(key) {
-                    Outcome::Paste => bus.ask(&ToHost::ClipboardGet { which: Clipboard::Clipboard }),
+                    Outcome::Paste => bus.ask(&ToHost::ClipboardGet { which: Clipboard::Clipboard, types: vec![] }),
                     Outcome::Copy(text) if !text.is_empty() => {
-                        bus.ask(&ToHost::ClipboardSet { text, which: Clipboard::Clipboard });
+                        bus.ask(&ToHost::ClipboardSet { content: Copied::Text { text }, which: Clipboard::Clipboard });
                     }
                     _ => {}
                 }

@@ -3,7 +3,7 @@
 
 use super::{Held, Web};
 use crate::launching::open_outside;
-use panel_protocol::ToHost;
+use panel_protocol::{Copied, ToHost};
 use panel_toolkit::{Bus, Clipboard, KeyInput, MouseAction, MouseInput};
 use web_core::menu::{groups, Around, Item, Place};
 use web_engine_protocol::{Edit, PageId, ToEngine};
@@ -111,7 +111,7 @@ impl Web {
         let page = current.page;
         let edit = |command: Edit| current.send(ToEngine::Edit { page, command });
         let copy = |text: String, bus: &mut Bus| {
-            bus.ask(&ToHost::ClipboardSet { text, which: Clipboard::Clipboard });
+            bus.ask(&ToHost::ClipboardSet { content: Copied::Text { text }, which: Clipboard::Clipboard });
         };
         match item {
             Item::OpenLink | Item::OpenImage => {
@@ -135,7 +135,7 @@ impl Web {
                 edit(Edit::Delete);
             }
             Item::Copy => self.copy(bus),
-            Item::Paste => bus.ask(&ToHost::ClipboardGet { which: Clipboard::Clipboard }),
+            Item::Paste => bus.ask(&ToHost::ClipboardGet { which: Clipboard::Clipboard, types: vec![] }),
             Item::SelectAll => edit(Edit::SelectAll),
             Item::Back => self.travel(false),
             Item::Forward => self.travel(true),

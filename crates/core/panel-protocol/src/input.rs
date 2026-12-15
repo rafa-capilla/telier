@@ -120,3 +120,20 @@ pub enum Clipboard {
     Clipboard,
     Primary,
 }
+
+/// Content as text, or as bytes of a media type: what goes on a clipboard,
+/// or what a pane gives of what it shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Copied {
+    Text {
+        text: String,
+    },
+    /// Bytes of `media_type` (`image/png`…), in base64, as other programs
+    /// paste them.
+    Bytes {
+        #[serde(rename = "type")]
+        media_type: String,
+        data: String,
+    },
+}

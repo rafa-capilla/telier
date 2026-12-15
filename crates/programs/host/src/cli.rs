@@ -5,10 +5,11 @@
 use crate::app::Start;
 use crate::opcp;
 use anyhow::{anyhow, bail, Context, Result};
+use base64::prelude::{Engine, BASE64_STANDARD};
 use local_sockets::Connection;
-use panel_protocol::{Edge, KindList, OpenAt, Opened, PaneList, Saved, ToHost, WorkspaceList};
+use panel_protocol::{Copied, Edge, KindList, OpenAt, Opened, PaneList, Saved, ToHost, WorkspaceList};
 use serde::de::DeserializeOwned;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use workbench_files::{self as files, FileKind};
 
@@ -32,6 +33,12 @@ pub const USAGE: &str = "usage:
   telier pane close <pane>
   telier pane move <pane> <target> [--edge EDGE]
                                        move a pane next to another (swap without --edge)
+  telier pane read <pane> [--type RANGE]… [FILE]
+                                       what a pane shows, in the first type it gives that
+                                       a RANGE takes (image/png, image/*…; any without one),
+                                       or else a PNG of it if a RANGE takes image/png or
+                                       there is none;
+                                       into FILE, or to the standard output
   telier pane list [--json]           the panes of each workspace
   telier pane kinds                   the kinds of panel that can be opened
   telier workspace save [NAME]        save this workspace, into its project or loose
@@ -215,6 +222,25 @@ fn pane(command: &str, arguments: &[String]) -> Result<()> {
                 }
                 [json_flag] if json_flag == "--json" => println!("{}", serde_json::to_string_pretty(&list)?),
                 _ => bail!("{USAGE}"),
+            }
+        }
+        "read" => {
+            let (options, rest) = parse_options(arguments, &["--type"])?;
+            let (pane, file) = match rest.as_slice() {
+                [pane] => (pane, None),
+                [pane, file] => (pane, Some(file)),
+                _ => bail!("{USAGE}"),
+            };
+            let types = options.iter().map(|(_, media_type)| media_type.to_string()).collect();
+            let bytes = match call::<Copied>(&ToHost::Read { pane: pane.to_string(), types })? {
+                Copied::Text { text } => text.into_bytes(),
+                Copied::Bytes { data, .. } => {
+                    BASE64_STANDARD.decode(data).context("the host gave bytes not in base64")?
+                }
+            };
+            match file {
+                Some(file) => std::fs::write(file, bytes).with_context(|| format!("cannot write {file}"))?,
+                None => std::io::stdout().write_all(&bytes)?,
             }
         }
         "kinds" => {

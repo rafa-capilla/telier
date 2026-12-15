@@ -16,7 +16,7 @@ pub const CORE_CRATES: &[(&str, &[&str])] = &[
     ("color-theme", &["serde"]),
     ("panel-protocol", &["color-theme", "serde", "serde_json"]),
     ("workbench", &["serde"]),
-    ("pixel-canvas", &["color-theme", "fontdue"]),
+    ("pixel-canvas", &["color-theme", "fontdue", "png"]),
     ("terminal-core", &["color-theme", "panel-protocol", "pixel-canvas", "fontdue"]),
     ("file-icons", &["color-theme", "pixel-canvas"]),
     ("files-core", &["color-theme", "file-icons", "panel-protocol", "pixel-canvas", "fontdue"]),

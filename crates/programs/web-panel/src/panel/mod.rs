@@ -18,7 +18,7 @@ use crate::page::Pages;
 use download_rows::Rows;
 use install_screen::{Buttons, Choice};
 use page_menu::PageMenu;
-use panel_protocol::ToHost;
+use panel_protocol::{Copied, ToHost};
 use panel_toolkit::{
     Bus, Clipboard, DrawContext, KeyInput, MouseAction, MouseInput, PanelApp, ScrollInput, Showing, TextArea, Waker,
 };
@@ -171,9 +171,11 @@ impl Web {
                 self.open(&text);
             }
             Outcome::Leave => self.stop_typing(),
-            Outcome::Paste => bus.ask(&ToHost::ClipboardGet { which: Clipboard::Clipboard }),
+            Outcome::Paste => bus.ask(&ToHost::ClipboardGet { which: Clipboard::Clipboard, types: vec![] }),
             Outcome::Copy(text) if text.is_empty() => {}
-            Outcome::Copy(text) => bus.ask(&ToHost::ClipboardSet { text, which: Clipboard::Clipboard }),
+            Outcome::Copy(text) => {
+                bus.ask(&ToHost::ClipboardSet { content: Copied::Text { text }, which: Clipboard::Clipboard })
+            }
         }
     }
 
@@ -188,7 +190,7 @@ impl Web {
             (_, Some("r")) if key.ctrl => self.reload(),
             (Some("ArrowLeft"), _) if key.alt => self.travel(false),
             (Some("ArrowRight"), _) if key.alt => self.travel(true),
-            (_, Some("v")) if key.ctrl => bus.ask(&ToHost::ClipboardGet { which: Clipboard::Clipboard }),
+            (_, Some("v")) if key.ctrl => bus.ask(&ToHost::ClipboardGet { which: Clipboard::Clipboard, types: vec![] }),
             (_, Some("c")) if key.ctrl => self.copy(bus),
             (_, Some("x")) if key.ctrl => {
                 self.copy(bus);
@@ -208,7 +210,7 @@ impl Web {
     fn copy(&self, bus: &mut Bus) {
         let selected = self.pages.as_ref().and_then(Pages::selected);
         if let Some(text) = selected.filter(|text| !text.is_empty()) {
-            bus.ask(&ToHost::ClipboardSet { text, which: Clipboard::Clipboard });
+            bus.ask(&ToHost::ClipboardSet { content: Copied::Text { text }, which: Clipboard::Clipboard });
         }
     }
 

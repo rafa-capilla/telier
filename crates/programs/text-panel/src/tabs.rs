@@ -21,6 +21,7 @@ use syntax_highlighting::Grammars;
 use web_toolbar::tab_bar::{self, TabAction, TabBar, TabPart};
 
 /// What a tab with changes not written says when it is asked to close.
+const PLAIN_TEXT: &str = "text/plain";
 const CLOSE_AGAIN: &str = "not written: close it again to lose the changes";
 
 /// Where the pointer was pressed: on the tabs (and which part) or on the
@@ -251,6 +252,16 @@ impl TextPanel {
 }
 
 impl PanelApp for TextPanel {
+    fn gives(&self) -> Vec<&'static str> {
+        vec![PLAIN_TEXT]
+    }
+
+    /// The text of the tab in front, as it is here, also what is not
+    /// written.
+    fn give(&mut self, media_type: &str) -> Option<Vec<u8>> {
+        (media_type == PLAIN_TEXT).then(|| self.front().editor.text().into_bytes())
+    }
+
     fn start(&mut self, waker: Waker) {
         for tab in &mut self.tabs {
             tab.start(waker.clone());

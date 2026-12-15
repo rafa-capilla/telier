@@ -15,7 +15,18 @@ fn round_trip<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(mes
 
 #[test]
 fn messages_round_trip() {
-    round_trip(ToHost::Hello { pane: "text-1".into(), accepts: vec!["text/*".into()], version: VERSION });
+    round_trip(ToHost::Hello {
+        pane: "text-1".into(),
+        accepts: vec!["text/*".into()],
+        gives: vec!["text/plain".into()],
+        version: VERSION,
+    });
+    round_trip(ToPanel::Give { request: 3, media_type: "image/png".into() });
+    let png = Copied::Bytes { media_type: "image/png".into(), data: "iVBORw0K".into() };
+    round_trip(ToHost::Given { request: 3, content: Some(png) });
+    round_trip(ToHost::Given { request: 4, content: None });
+    round_trip(ToHost::Read { pane: "board".into(), types: vec!["image/png".into(), "text/plain".into()] });
+    round_trip(ToHost::Read { pane: "board".into(), types: vec![] });
     round_trip(ToHost::ProjectOpenFolder { folder: "~/projects/a".into() });
     round_trip(ToHost::ChoicesGet {});
     let choice = |name: &str, kind| OpenChoice { name: name.into(), kind };
@@ -167,9 +178,17 @@ fn messages_round_trip() {
         ctrl: true,
         alt: true,
     }));
-    round_trip(ToPanel::Clipboard { text: "hi".into(), which: Clipboard::Primary });
-    round_trip(ToHost::ClipboardSet { text: "hi".into(), which: Clipboard::Clipboard });
-    round_trip(ToHost::ClipboardGet { which: Clipboard::Primary });
+    round_trip(ToPanel::Clipboard { content: Copied::Text { text: "hi".into() }, which: Clipboard::Primary });
+    let image = Copied::Bytes { media_type: "image/png".into(), data: "iVBORw0KGgo=".into() };
+    round_trip(ToPanel::Clipboard { content: image, which: Clipboard::Clipboard });
+    round_trip(ToHost::ClipboardSet { content: Copied::Text { text: "hi".into() }, which: Clipboard::Clipboard });
+    let image = Copied::Bytes { media_type: "image/png".into(), data: "iVBORw0KGgo=".into() };
+    round_trip(ToHost::ClipboardSet { content: image, which: Clipboard::Clipboard });
+    // Text as panels sent it before there were bytes.
+    let text: ToHost = serde_json::from_str(r#"{"method":"clipboard.set","params":{"text":"hi"}}"#).unwrap();
+    assert_eq!(text, ToHost::ClipboardSet { content: Copied::Text { text: "hi".into() }, which: Clipboard::Clipboard });
+    round_trip(ToHost::ClipboardGet { which: Clipboard::Primary, types: vec![] });
+    round_trip(ToHost::ClipboardGet { which: Clipboard::Clipboard, types: vec!["image/png".into()] });
     round_trip(ToHost::Pointer { shape: "text".into() });
     round_trip(ToPanel::Configure {
         width: 800,
@@ -217,7 +236,7 @@ fn lenient_decoding() {
         ToHost::Open { kind: "pins".into(), arguments: vec![], at: None, name: None, working_folder: None }
     );
     let decoded = decode::<ToHost>(r#"{"method":"pane.hello","params":{"pane":"pins-1"}}"#).unwrap();
-    assert_eq!(decoded.message, ToHost::Hello { pane: "pins-1".into(), accepts: vec![], version: 1 });
+    assert_eq!(decoded.message, ToHost::Hello { pane: "pins-1".into(), accepts: vec![], gives: vec![], version: 1 });
     assert!(decode::<ToHost>(r#"{"method":"pane.nope"}"#).is_err());
     // A host that says no theme means the dark one.
     let decoded =
@@ -236,6 +255,7 @@ fn pane_list_round_trip() {
             kind: "text".into(),
             title: "notes.md".into(),
             accepts: vec!["text/*".into()],
+            gives: vec!["text/plain".into()],
             width: 0.5,
             height: 1.0,
             workspace: "dev".into(),

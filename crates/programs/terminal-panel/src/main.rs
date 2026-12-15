@@ -27,6 +27,8 @@ use program_resume::Resumer;
 use resuming::Kept;
 use settings::{Config, Terminal};
 use std::path::{Path, PathBuf};
+
+const PLAIN_TEXT: &str = "text/plain";
 use tabs::{Held, Tab};
 use terminal_core::engine::Geometry;
 use terminal_core::keys;
@@ -149,6 +151,16 @@ impl PanelApp for TerminalPanel {
 
     fn requests(&mut self) -> Vec<ToHost> {
         std::mem::take(&mut self.to_host)
+    }
+
+    fn gives(&self) -> Vec<&'static str> {
+        vec![PLAIN_TEXT]
+    }
+
+    /// The screen of the tab in front, as it shows.
+    fn give(&mut self, media_type: &str) -> Option<Vec<u8>> {
+        let tab = self.tabs.get(self.front).filter(|_| media_type == PLAIN_TEXT)?;
+        Some(tab.session.screen_text().into_bytes())
     }
 
     fn title(&self) -> Option<String> {

@@ -16,6 +16,7 @@ mod painting;
 mod pane_menu;
 mod pane_states;
 mod pointer;
+mod reading;
 mod requests;
 mod running;
 mod separate_windows;

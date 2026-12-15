@@ -12,6 +12,7 @@ pixel-canvas.workspace = true
 system-fonts.workspace = true
 color-theme.workspace = true
 anyhow.workspace = true
+base64.workspace = true
 fontdue.workspace = true
 memmap2.workspace = true
 serde_json.workspace = true

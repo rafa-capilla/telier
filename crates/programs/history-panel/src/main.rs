@@ -14,7 +14,7 @@ mod worker;
 use history_core::actions::Effect;
 use history_core::ports::Clock;
 use history_core::screen::Screen;
-use panel_protocol::{Clipboard, OpenAt, Spot, TextArea, ToHost};
+use panel_protocol::{Clipboard, Copied, OpenAt, Spot, TextArea, ToHost};
 use panel_toolkit::{Bus, DrawContext, KeyInput, MouseInput, PanelApp, Waker};
 use pixel_canvas::Canvas;
 use settings::pieces::choose;
@@ -56,7 +56,9 @@ impl HistoryPanel {
                     name: None,
                     working_folder: self.folder.to_str().map(String::from),
                 }),
-                Effect::Copy(text) => bus.ask(&ToHost::ClipboardSet { text, which: Clipboard::Clipboard }),
+                Effect::Copy(text) => {
+                    bus.ask(&ToHost::ClipboardSet { content: Copied::Text { text }, which: Clipboard::Clipboard })
+                }
                 // The screen's own.
                 Effect::Search | Effect::ClearFilter => {}
             }

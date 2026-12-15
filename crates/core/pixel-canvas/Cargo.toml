@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 fontdue.workspace = true
 color-theme.workspace = true
+png.workspace = true
 
 [lints]
 workspace = true

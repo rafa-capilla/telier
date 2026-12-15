@@ -43,7 +43,7 @@ impl Text {
                     true
                 }
                 (Some("v"), false) if editable => {
-                    bus.ask(&ToHost::ClipboardGet { which: Clipboard::Clipboard });
+                    bus.ask(&ToHost::ClipboardGet { which: Clipboard::Clipboard, types: vec![] });
                     true
                 }
                 _ => false,

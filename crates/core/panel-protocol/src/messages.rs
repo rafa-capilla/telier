@@ -1,7 +1,7 @@
 //! The messages: [`ToHost`] (panels and the CLI to the host) and
 //! [`ToPanel`] (the host to a panel), and the places they name.
 
-use crate::input::{Clipboard, KeyInput, MouseInput, ScrollInput, TextArea};
+use crate::input::{Clipboard, Copied, KeyInput, MouseInput, ScrollInput, TextArea};
 use crate::shortcuts::{Shortcut, ShortcutChange};
 use color_theme::{Look, LookChange, Palette, Theme};
 use serde::{Deserialize, Serialize};
@@ -19,13 +19,16 @@ pub const MAX_STATE: usize = 256 * 1024;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "method", content = "params")]
 pub enum ToHost {
-    /// A panel says which pane it is (its `TELIER_PANE`) and the media ranges it accepts
-    /// (`text/*`…), so that it can be a target for content.
+    /// A panel says which pane it is (its `TELIER_PANE`), the media ranges it accepts
+    /// (`text/*`…), so that it can be a target for content, and the media
+    /// types it can give what it shows in ([`ToPanel::Give`]).
     #[serde(rename = "pane.hello")]
     Hello {
         pane: String,
         #[serde(default)]
         accepts: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        gives: Vec<String>,
         /// The [`VERSION`] the panel speaks; the first without it.
         #[serde(default = "first_version")]
         version: u32,
@@ -126,19 +129,41 @@ pub enum ToHost {
     /// Opens a new loose workspace with a terminal, in front.
     #[serde(rename = "workspace.new")]
     WorkspaceNew {},
-    /// Puts text on a clipboard.
+    /// Puts text, or bytes of a media type, on a clipboard.
     #[serde(rename = "clipboard.set")]
     ClipboardSet {
-        text: String,
+        #[serde(flatten)]
+        content: Copied,
         #[serde(default)]
         which: Clipboard,
     },
-    /// Asks for the text on a clipboard; it comes back as
+    /// Asks for what is on a clipboard: bytes of the first type it has that
+    /// `types` take (media ranges: `image/png`, `image/*`…), or else its
+    /// text. It comes back as
     /// [`ToPanel::Clipboard`].
     #[serde(rename = "clipboard.get")]
     ClipboardGet {
         #[serde(default)]
         which: Clipboard,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        types: Vec<String>,
+    },
+    /// What the panel shows, as asked with [`ToPanel::Give`] and its
+    /// `request`: bytes of the type asked, or none if it cannot give them.
+    #[serde(rename = "pane.given")]
+    Given {
+        request: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        content: Option<Copied>,
+    },
+    /// Asks for what `pane` shows, in the first type it gives that `types`
+    /// take (media ranges, the first preferred; any without them), or else
+    /// as a PNG of its last frame if they take `image/png` or there are none. Replies a [`Copied`].
+    #[serde(rename = "pane.read")]
+    Read {
+        pane: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        types: Vec<String>,
     },
     /// The pointer shape over the panel, by its CSS name ("text",
     /// "pointer", "default"…).
@@ -485,14 +510,19 @@ pub enum ToPanel {
     /// `tag`.
     #[serde(rename = "pane.answered")]
     Answered { tag: String },
-    /// The text on a clipboard, as asked with [`ToHost::ClipboardGet`];
-    /// empty if there is none.
+    /// What is on a clipboard, as asked with [`ToHost::ClipboardGet`]:
+    /// empty text if there is nothing.
     #[serde(rename = "clipboard.text")]
     Clipboard {
-        text: String,
+        #[serde(flatten)]
+        content: Copied,
         #[serde(default)]
         which: Clipboard,
     },
+    /// Give what you show in `media_type`, one of those you give, as
+    /// [`ToHost::Given`] with the same `request`.
+    #[serde(rename = "pane.give")]
+    Give { request: u64, media_type: String },
     /// Show this file (content delivered through OPCP, or opened by another
     /// panel), of this media type if the sender said: in a new tab with
     /// `new_tab`, if the panel has tabs.

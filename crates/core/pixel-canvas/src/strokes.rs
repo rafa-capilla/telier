@@ -24,36 +24,61 @@ pub fn vertical_curve(from: Point, to: Point) -> Vec<Point> {
 }
 
 impl Canvas<'_> {
-    /// A line through `points`, with round ends.
+    /// A line through `points`, with round ends. Each pixel is painted
+    /// once, as much as the nearest piece covers it, so that the joints do
+    /// not show; each piece looks only at the pixels near it, so that a long
+    /// line costs what its pieces do.
     pub fn stroke(&mut self, points: &[Point], width: f32, color: u32) {
         let half = width / 2.0;
-        self.cover(points, half, color, |point| {
-            let distance = points.windows(2).map(|ends| distance_to(point, ends[0], ends[1]));
-            half + 0.5 - distance.fold(f32::INFINITY, f32::min)
-        });
+        let (left, top, right, bottom) = self.reach(points, half);
+        if points.len() < 2 || left >= right || top >= bottom {
+            return;
+        }
+        let columns = (right - left) as usize;
+        let mut covered = vec![0.0f32; columns * (bottom - top) as usize];
+        for ends in points.windows(2) {
+            let (piece_left, piece_top, piece_right, piece_bottom) = self.reach(ends, half);
+            for y in piece_top..piece_bottom {
+                for x in piece_left..piece_right {
+                    let coverage = half + 0.5 - distance_to((x as f32 + 0.5, y as f32 + 0.5), ends[0], ends[1]);
+                    let place = (y - top) as usize * columns + (x - left) as usize;
+                    covered[place] = covered[place].max(coverage);
+                }
+            }
+        }
+        for (index, coverage) in covered.into_iter().enumerate() {
+            let alpha = (coverage.clamp(0.0, 1.0) * 255.0) as u32;
+            if alpha > 0 {
+                let (x, y) = (left + (index % columns) as u32, top + (index / columns) as u32);
+                let place = (y * self.width + x) as usize;
+                self.pixels[place] = blend(self.pixels[place], color, alpha);
+            }
+        }
     }
 
     pub fn disc(&mut self, centre: Point, radius: f32, color: u32) {
-        self.cover(&[centre], radius, color, |point| radius + 0.5 - distance_to(point, centre, centre));
-    }
-
-    /// Paints what is at most `reach` from the box of `points`, as much as
-    /// `coverage` says of the centre of each pixel.
-    fn cover(&mut self, points: &[Point], reach: f32, color: u32, coverage: impl Fn(Point) -> f32) {
-        let smallest = |side: fn(&Point) -> f32| points.iter().map(side).fold(f32::INFINITY, f32::min) - reach - 1.0;
-        let biggest = |side: fn(&Point) -> f32| points.iter().map(side).fold(f32::NEG_INFINITY, f32::max) + reach + 1.0;
-        let (left, top) = (smallest(|point| point.0).max(0.0) as u32, smallest(|point| point.1).max(0.0) as u32);
-        let right = (biggest(|point| point.0).max(0.0) as u32).min(self.width);
-        let bottom = (biggest(|point| point.1).max(0.0) as u32).min(self.height);
+        let (left, top, right, bottom) = self.reach(&[centre], radius);
         for y in top..bottom {
             for x in left..right {
-                let alpha = (coverage((x as f32 + 0.5, y as f32 + 0.5)).clamp(0.0, 1.0) * 255.0) as u32;
+                let coverage = radius + 0.5 - distance_to((x as f32 + 0.5, y as f32 + 0.5), centre, centre);
+                let alpha = (coverage.clamp(0.0, 1.0) * 255.0) as u32;
                 if alpha > 0 {
                     let index = (y * self.width + x) as usize;
                     self.pixels[index] = blend(self.pixels[index], color, alpha);
                 }
             }
         }
+    }
+
+    /// The pixels at most `reach` from the box of `points`, inside the
+    /// canvas: left, top, right and bottom, the last two past the end.
+    fn reach(&self, points: &[Point], reach: f32) -> (u32, u32, u32, u32) {
+        let smallest = |side: fn(&Point) -> f32| points.iter().map(side).fold(f32::INFINITY, f32::min) - reach - 1.0;
+        let biggest = |side: fn(&Point) -> f32| points.iter().map(side).fold(f32::NEG_INFINITY, f32::max) + reach + 1.0;
+        let (left, top) = (smallest(|point| point.0).max(0.0) as u32, smallest(|point| point.1).max(0.0) as u32);
+        let right = (biggest(|point| point.0).max(0.0) as u32).min(self.width);
+        let bottom = (biggest(|point| point.1).max(0.0) as u32).min(self.height);
+        (left.min(right), top.min(bottom), right, bottom)
     }
 }
 
@@ -101,6 +126,13 @@ mod tests {
         }
         painted(|canvas| canvas.stroke(&[(-5.0, 5.0), (50.0, 5.0)], 2.0, 1));
         painted(|canvas| canvas.stroke(&[], 2.0, 1));
+    }
+
+    #[test]
+    fn the_joints_of_a_line_are_painted_once() {
+        let whole = painted(|canvas| canvas.stroke(&[(0.0, 5.0), (10.0, 5.0)], 2.0, 0x808080));
+        let pieces = painted(|canvas| canvas.stroke(&[(0.0, 5.0), (3.0, 5.0), (6.0, 5.0), (10.0, 5.0)], 2.0, 0x808080));
+        assert_eq!(whole, pieces);
     }
 
     #[test]

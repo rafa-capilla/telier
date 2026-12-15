@@ -16,6 +16,7 @@ mod keys;
 mod kind_picker;
 mod kinds;
 mod launching_terminal;
+mod media_types;
 mod notice;
 #[cfg(target_os = "linux")]
 mod opcp;

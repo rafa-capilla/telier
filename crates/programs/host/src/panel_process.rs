@@ -1,14 +1,16 @@
 //! A panel's process, its connection and its shared buffer.
 
-use crate::connections::ConnectionId;
+use crate::connections::{ConnectionId, Connections};
 use memmap2::MmapMut;
-use panel_protocol::ToPanel;
+use panel_protocol::{Copied, ToPanel};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
+use tokio::sync::oneshot;
 use workbench::open::PaneKey;
 
 /// What stopping a panel waits for it to end.
@@ -33,6 +35,35 @@ pub fn file_title(path: &str) -> String {
     Path::new(path).file_name().map_or_else(|| path.to_string(), |name| name.to_string_lossy().into_owned())
 }
 
+/// Who reads a pane: a request of the protocol (`pane.read`), or an OPCP
+/// call (`read_pane`), which gets the address of the pane too.
+pub enum Reader {
+    Request { connection: ConnectionId, request_id: Value },
+    Opcp { pane: String, reply: oneshot::Sender<Result<(String, Copied), String>> },
+}
+
+impl Reader {
+    /// Gives the reader what the pane gave, or why it gave nothing.
+    pub fn answer(self, connections: &Connections, read: Result<Copied, String>) {
+        match self {
+            Reader::Request { connection, request_id } => {
+                let reply = read.and_then(|copied| serde_json::to_value(copied).map_err(|error| error.to_string()));
+                connections.reply(connection, &request_id, reply);
+            }
+            Reader::Opcp { pane, reply } => {
+                let _ = reply.send(read.map(|copied| (pane, copied)));
+            }
+        }
+    }
+}
+
+/// A read of a pane that waits for what its panel gives: who asked, and the
+/// types asked.
+pub struct WaitingRead {
+    pub reader: Reader,
+    pub types: Vec<String>,
+}
+
 pub struct PanelProcess {
     /// The pane's name, for messages about it.
     pub name: String,
@@ -40,6 +71,14 @@ pub struct PanelProcess {
     pub title: String,
     /// Media ranges the panel accepts, as it said in its hello.
     pub accepts: Vec<String>,
+    /// Media types the panel gives what it shows in, as it said in its
+    /// hello.
+    pub gives: Vec<String>,
+    /// The reads of this pane that wait for what it gives, by the number
+    /// asked with (`pane.give`).
+    pub waiting_reads: BTreeMap<u64, WaitingRead>,
+    /// The number of the last read asked of it.
+    pub reads_asked: u64,
     /// Requests to open this pane that wait for its hello to be answered.
     pub waiting_requests: Vec<(ConnectionId, Value)>,
     /// The drags, by the pane they come from and its number, whose content
@@ -107,6 +146,9 @@ impl PanelProcess {
             name: name.to_string(),
             title,
             accepts: Vec::new(),
+            gives: Vec::new(),
+            waiting_reads: BTreeMap::new(),
+            reads_asked: 0,
             waiting_requests: Vec::new(),
             waiting_drags: Vec::new(),
             launched: Some(launched),

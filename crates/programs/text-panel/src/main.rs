@@ -10,7 +10,7 @@ mod pointer;
 mod tabs;
 mod watching;
 
-use panel_protocol::ToHost;
+use panel_protocol::{Copied, ToHost};
 use panel_toolkit::{Bus, Clipboard, ScrollBarPointer, Showing, TextArea, Waker};
 use pixel_canvas::Typeface;
 use std::path::PathBuf;
@@ -307,7 +307,7 @@ impl Text {
 
     fn copy(&self, which: Clipboard, bus: &mut Bus) {
         if let Some(text) = self.editor.selected_text() {
-            bus.ask(&ToHost::ClipboardSet { text, which });
+            bus.ask(&ToHost::ClipboardSet { content: Copied::Text { text }, which });
         }
     }
 }
