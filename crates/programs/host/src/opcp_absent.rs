@@ -5,9 +5,10 @@ use std::io;
 use std::path::PathBuf;
 use tokio::runtime::Handle;
 
+use crate::kinds::Kinds;
 pub use crate::opcp_request::Request;
 
-pub fn manifest() -> io::Result<serde_json::Value> {
+pub fn manifest(_kinds: &Kinds) -> io::Result<serde_json::Value> {
     Err(absent())
 }
 
@@ -22,6 +23,7 @@ impl Published {
         _runtime: Handle,
         _ask: impl Fn(Request) -> bool + Send + Sync + 'static,
         _received: PathBuf,
+        _kinds: &Kinds,
     ) -> io::Result<Self> {
         Err(absent())
     }

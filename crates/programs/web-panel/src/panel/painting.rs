@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use web_core::address::Address;
 use web_toolbar::bar::{draw_field, Content, Place};
+use web_toolbar::hint;
 
 impl Web {
     /// What is said when there is no page to see.
@@ -127,27 +128,17 @@ impl Web {
             && !view.tooltip.is_empty()
         {
             let text = view.tooltip.split_whitespace().collect::<Vec<_>>().join(" ");
-            let shown = fit_text(context.font, size, &text, width - 2 * padding);
-            let box_width = Canvas::text_width(context.font, size, &shown) + 2 * padding;
-            let x = (self.pointed.0 as i32).min(width - box_width).max(0);
             // Under the pointer; over it, if there is no room.
             let below = self.pointed.1 as i32 + 2 * padding;
             let y = if below + row_height <= canvas.height as i32 { below } else { below - 3 * padding - row_height };
-            canvas.rect(x, y, box_width, row_height, palette.selected);
-            let baseline = y + padding / 2 + metrics.ascent;
-            canvas.text(context.font, size, x + padding, baseline, palette.foreground, &shown);
+            hint::draw(canvas, context, self.pointed.0 as i32, y, &text);
         }
         if let Some(open) = &self.page_menu {
             open.menu.draw(canvas, context);
         }
         if self.held.is_none() && self.typing.is_none() {
-            if let Some((part, hint)) = self.hovered.and_then(|part| Some((part, part.hint(view.loading)?))) {
-                let shown = fit_text(context.font, size, hint, width - 2 * padding);
-                let box_width = Canvas::text_width(context.font, size, &shown) + 2 * padding;
-                let x = self.bar.place(part).x.min(width - box_width).max(0);
-                canvas.rect(x, height, box_width, row_height, palette.selected);
-                let baseline = height + padding / 2 + metrics.ascent;
-                canvas.text(context.font, size, x + padding, baseline, palette.foreground, &shown);
+            if let Some((part, text)) = self.hovered.and_then(|part| Some((part, part.hint(view.loading)?))) {
+                hint::draw(canvas, context, self.bar.place(part).x, height, text);
             }
         }
     }

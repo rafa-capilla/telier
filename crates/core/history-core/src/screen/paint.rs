@@ -132,7 +132,13 @@ impl Screen {
         let layout = self.layout;
         let height = layout.page as i32 * layout.row_height;
         let commits = (layout.width - padding, layout.top, padding, height);
-        let bar = ScrollBar { strip: commits, total: self.session.row_count(), visible: layout.page, first: self.top };
+        let bar = ScrollBar {
+            strip: commits,
+            total: self.session.row_count(),
+            visible: layout.page,
+            first: self.top,
+            horizontal: false,
+        };
         self.commits_bar.paint(canvas, bar, palette);
         if layout.branches == 0 {
             self.branches_bar.hide();
@@ -140,7 +146,7 @@ impl Screen {
         }
         let strip = (layout.branches - padding, layout.top, padding, height);
         let total = self.queries().len();
-        let bar = ScrollBar { strip, total, visible: layout.page, first: self.branches_top };
+        let bar = ScrollBar { strip, total, visible: layout.page, first: self.branches_top, horizontal: false };
         self.branches_bar.paint(canvas, bar, palette);
     }
 

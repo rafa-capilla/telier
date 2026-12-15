@@ -149,7 +149,7 @@ impl Default for Web {
 }
 
 /// A kind of panel: any program that speaks the panel protocol.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Panel {
     /// The program and its first arguments; the pane's own go after them.
     #[serde(default)]
@@ -172,6 +172,9 @@ pub struct Panel {
     pub opens: Option<Vec<String>>,
     /// The buttons of its bar, in place of those of its description.
     pub controls: Option<Vec<Control>>,
+    /// What other programs can ask its panes to do, in place of those of
+    /// its description.
+    pub operations: Option<Vec<Operation>>,
 }
 
 /// A button of the bar of a kind's panes, that the panel gets by its name
@@ -190,6 +193,24 @@ pub struct Control {
     /// none, it always is.
     #[serde(default)]
     pub shows: Vec<String>,
+}
+
+/// Something that other programs can ask a kind's panes to do, through
+/// OPCP: an operation of telier's that the host publishes and passes to the
+/// pane, which says how it went.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Operation {
+    /// Its name among those of telier.
+    pub name: String,
+    /// What it does, in a few words.
+    pub title: String,
+    /// What it does and how, for whoever calls it.
+    pub description: String,
+    /// The JSON Schema of its arguments, an object; the host adds `pane`.
+    pub input_schema: toml::Table,
+    /// The JSON Schema of its result, an object; the host adds `pane`.
+    pub output_schema: Option<toml::Table>,
 }
 
 fn enabled() -> bool {

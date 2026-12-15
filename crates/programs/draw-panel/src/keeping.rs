@@ -5,6 +5,7 @@
 
 use crate::drawing::{Drawing, Item};
 use crate::image::Image;
+use crate::view::View;
 use base64::prelude::{Engine, BASE64_STANDARD};
 use panel_protocol::MAX_STATE;
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,9 @@ pub struct Kept {
     id: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     smooths: bool,
+    /// How near and from where it was seen.
+    #[serde(default, skip_serializing_if = "is_default")]
+    view: View,
     /// The items, if they fit in the state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     items: Vec<KeptItem>,
@@ -38,6 +42,10 @@ enum KeptItem {
         size: [f32; 2],
         png: String,
     },
+}
+
+fn is_default(view: &View) -> bool {
+    *view == View::default()
 }
 
 fn kept_items(drawing: &Drawing) -> Vec<KeptItem> {
@@ -75,16 +83,16 @@ fn file_of(id: &str) -> Option<PathBuf> {
     Some(system_folders::state_folder()?.join("draw").join(format!("{id}.json")))
 }
 
-/// What to keep of `drawing`, which is the draw pane `id`; none if there
-/// is nothing.
-pub fn state(drawing: &Drawing, id: &str) -> Option<String> {
+/// What to keep of `drawing`, which is the draw pane `id`, seen with
+/// `view`; none if there is nothing.
+pub fn state(drawing: &Drawing, id: &str, view: View) -> Option<String> {
     let items = kept_items(drawing);
     let file = file_of(id);
-    if items.is_empty() && !drawing.smooths {
+    if items.is_empty() && !drawing.smooths && is_default(&view) {
         file.map(std::fs::remove_file);
         return None;
     }
-    let mut kept = Kept { id: id.to_string(), smooths: drawing.smooths, items, in_file: false };
+    let mut kept = Kept { id: id.to_string(), smooths: drawing.smooths, view, items, in_file: false };
     let whole = serde_json::to_string(&kept).ok()?;
     if whole.len() <= MAX_STATE - ROOM_FOR_THE_REST {
         file.map(std::fs::remove_file);
@@ -104,8 +112,8 @@ pub fn state(drawing: &Drawing, id: &str) -> Option<String> {
     serde_json::to_string(&kept).ok()
 }
 
-/// The drawing kept in `state`, and the name of its draw pane.
-pub fn restored(state: &str) -> Option<(Drawing, String)> {
+/// The drawing kept in `state`, the name of its draw pane and its view.
+pub fn restored(state: &str) -> Option<(Drawing, String, View)> {
     let mut kept: Kept = serde_json::from_str(state).ok()?;
     if kept.in_file {
         let file = file_of(&kept.id)?;
@@ -115,7 +123,7 @@ pub fn restored(state: &str) -> Option<(Drawing, String)> {
             Err(error) => eprintln!("telier-draw: cannot read the drawing in {}: {error}", file.display()),
         }
     }
-    Some((Drawing::with_items(items_of(kept.items), kept.smooths), kept.id))
+    Some((Drawing::with_items(items_of(kept.items), kept.smooths), kept.id, kept.view))
 }
 
 /// A name for a new draw pane, its own among the others.
@@ -138,11 +146,12 @@ mod tests {
         let mut encoder = png::Encoder::new(&mut png, 1, 1);
         encoder.set_color(png::ColorType::Rgb);
         encoder.write_header().unwrap().write_image_data(&[255, 0, 0]).unwrap();
-        drawing.add_image(Image::from_png(&png, (10.0, 10.0), 2.0).unwrap());
+        drawing.add(vec![Item::Image(Image::from_png(&png, (10.0, 10.0), 2.0).unwrap())]);
         drawing.smooths = true;
-        let state = state(&drawing, "test").unwrap();
-        let (back, id) = restored(&state).unwrap();
-        assert_eq!(id, "test");
+        let view = View { zoom: 2.0, corner: (-10.0, 30.0) };
+        let state = state(&drawing, "test", view).unwrap();
+        let (back, id, seen) = restored(&state).unwrap();
+        assert_eq!((id.as_str(), seen), ("test", view));
         assert!(back.smooths);
         let items: Vec<&Item> = back.items().collect();
         assert_eq!(items[0], &Item::Stroke(vec![(1.0, 2.0), (5.5, 6.3)]));
@@ -151,7 +160,7 @@ mod tests {
 
     #[test]
     fn an_empty_drawing_keeps_nothing() {
-        assert_eq!(state(&Drawing::default(), "test"), None);
-        assert_eq!(restored("not a state").map(|(_, id)| id), None);
+        assert_eq!(state(&Drawing::default(), "test", View::default()), None);
+        assert_eq!(restored("not a state").map(|(_, id, _)| id), None);
     }
 }

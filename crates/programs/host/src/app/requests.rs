@@ -303,6 +303,11 @@ impl App {
                     self.pane_gave(key, request, content);
                 }
             }
+            ToHost::Operated { request, result, error } => {
+                if let Some(key) = from_pane {
+                    self.pane_operated(key, request, result, error);
+                }
+            }
             ToHost::ChoicesGet {} => self.tell_choices(connection),
             ToHost::ChoiceDelete { choice } => self.delete_choice(connection, request_id, &choice),
             ToHost::ChoiceMove { workspace, to } => self.move_choice(connection, request_id, workspace, to.as_deref()),
@@ -487,6 +492,7 @@ impl App {
                 });
                 let _ = reply.send(inserted);
             }
+            Request::Operate { operation, pane, input, reply } => self.operate_pane(operation, pane, input, reply),
             Request::Permit { sender, operation, reply } => self.ask_permission(&sender, &operation, reply),
             Request::Show { pane: None, files, reply } => {
                 let mut result = Ok(());

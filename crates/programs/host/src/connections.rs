@@ -59,8 +59,8 @@ fn keeping(message: &ToPanel) -> Keep {
         ToPanel::DragEnd { .. } => Keep::Always,
         // Once, after its hello.
         ToPanel::Restore { .. } => Keep::Always,
-        // A read waits for its answer.
-        ToPanel::Give { .. } => Keep::Always,
+        // A read or an operation waits for its answer.
+        ToPanel::Give { .. } | ToPanel::Operate { .. } => Keep::Always,
         ToPanel::Key(_)
         | ToPanel::Scroll(_)
         | ToPanel::Commit { .. }

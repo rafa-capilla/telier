@@ -3,7 +3,7 @@
 use crate::connections::{ConnectionId, Connections};
 use memmap2::MmapMut;
 use panel_protocol::{Copied, ToPanel};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -57,6 +57,17 @@ impl Reader {
     }
 }
 
+/// What an OPCP call gets of an operation of a pane: its address and the
+/// result, or why it was not done.
+pub type Operated = Result<(String, Map<String, Value>), String>;
+
+/// An operation asked of a pane by an OPCP call, that waits for how it
+/// went: the address of the pane, and where the call waits.
+pub struct WaitingOperation {
+    pub pane: String,
+    pub reply: oneshot::Sender<Operated>,
+}
+
 /// A read of a pane that waits for what its panel gives: who asked, and the
 /// types asked.
 pub struct WaitingRead {
@@ -77,8 +88,11 @@ pub struct PanelProcess {
     /// The reads of this pane that wait for what it gives, by the number
     /// asked with (`pane.give`).
     pub waiting_reads: BTreeMap<u64, WaitingRead>,
-    /// The number of the last read asked of it.
-    pub reads_asked: u64,
+    /// The operations asked of this pane that wait for how they went, by
+    /// the number asked with (`pane.operate`).
+    pub waiting_operations: BTreeMap<u64, WaitingOperation>,
+    /// The number of the last read or operation asked of it.
+    pub asked: u64,
     /// Requests to open this pane that wait for its hello to be answered.
     pub waiting_requests: Vec<(ConnectionId, Value)>,
     /// The drags, by the pane they come from and its number, whose content
@@ -148,7 +162,8 @@ impl PanelProcess {
             accepts: Vec::new(),
             gives: Vec::new(),
             waiting_reads: BTreeMap::new(),
-            reads_asked: 0,
+            waiting_operations: BTreeMap::new(),
+            asked: 0,
             waiting_requests: Vec::new(),
             waiting_drags: Vec::new(),
             launched: Some(launched),

@@ -20,9 +20,9 @@ We follow MIMS: make it modular, stupid. Nothing is written into the host: each 
 | `diff` | Diffs and patches |
 | `git` | Branches, commits and the graph |
 | `web` | HTML, PDF and SVG (its engine, CEF, is downloaded the first time, if you agree) |
-| `draw` | A board to draw on with the mouse |
+| `draw` | A board to draw on with the mouse, with zoom and scrolling |
 
-Each kind is a file in `panels/`; you can add your own in `~/.config/telier/config.toml`. The panel protocol is not stable yet; the built-in panels in `crates/programs` are the examples.
+Each kind is a file in `panels/`, which can also declare operations that other programs call on its panes; you can add your own in `~/.config/telier/config.toml`. The panel protocol is not stable yet; the built-in panels in `crates/programs` are the examples.
 
 ## Using it
 
@@ -77,7 +77,7 @@ telier --help                   # everything else
 ```
 
 - Inside a pane, the `telier` command talks to its window on its own; panes are named `project:workspace:pane`.
-- Over [OPCP](https://github.com/open-program-communication-protocol/opcp), telier is `io.github.rafa-capilla.telier`: each named pane can receive content, and programs can call `open`, `list_panes` and `insert_text`.
+- Over [OPCP](https://github.com/open-program-communication-protocol/opcp), telier is `io.github.rafa-capilla.telier`: each named pane can receive content, and programs can call `open`, `list_panes`, `read_pane` and `insert_text`, and the operations of the kinds of pane: on a `draw` pane, `draw_strokes`, `draw_undo`, `draw_redo` and `draw_clear`.
 - Each panel is a program of its own: it draws into a shared buffer and talks to the window in JSON-RPC over a local socket. A panel can be written in any language, and one that crashes leaves the rest alone.
 
 ## License

@@ -1,7 +1,9 @@
 //! What the OPCP receiver asks of the host, which runs the window loop.
 //! Without OPCP on a system, nothing makes one.
 
+use crate::panel_process::Operated;
 use panel_protocol::{Copied, PaneList};
+use serde_json::Value;
 use std::path::PathBuf;
 use tokio::sync::oneshot;
 
@@ -23,6 +25,10 @@ pub enum Request {
     /// it gives that `types` take, or else a PNG of it (as `telier pane read`).
     /// Answers its address and what it gave.
     Read { pane: Option<String>, types: Vec<String>, reply: oneshot::Sender<Result<(String, Copied), String>> },
+    /// Asks a pane to do an operation that its kind declares: the one
+    /// named, or else the one of its kind in the workspace with the focus
+    /// that had the focus last. Answers its address and the result.
+    Operate { operation: String, pane: Option<String>, input: Value, reply: oneshot::Sender<Operated> },
     /// Asks the user whether `sender` may do `operation`: true if so.
     Permit { sender: String, operation: String, reply: oneshot::Sender<bool> },
 }

@@ -6,15 +6,17 @@
 use crate::Canvas;
 use color_theme::Palette;
 
-/// A vertical scroll bar in the strip at `(x, y)`, `width` by `height`, for
-/// `total` lines of which `visible` fit, shown from `first`. A line is
-/// whatever the panel scrolls by: a row, or a pixel.
+/// A scroll bar in the strip at `(x, y)`, `width` by `height`, for `total`
+/// lines of which `visible` fit, shown from `first`: vertical, or across
+/// the bottom if `horizontal`. A line is whatever the panel scrolls by: a
+/// row, or a pixel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScrollBar {
     pub strip: (i32, i32, i32, i32),
     pub total: usize,
     pub visible: usize,
     pub first: usize,
+    pub horizontal: bool,
 }
 
 /// What a point on a scroll bar is on.
@@ -29,19 +31,38 @@ pub enum ScrollBarHit {
 }
 
 impl ScrollBar {
+    /// The strip along the bar: where it starts and how long it is, then
+    /// where its side is and how thick it is.
+    fn lengthwise(&self) -> (i32, i32, i32, i32) {
+        let (x, y, width, height) = self.strip;
+        match self.horizontal {
+            true => (x, width, y, height),
+            false => (y, height, x, width),
+        }
+    }
+
+    /// The point `(x, y)`, along the bar and across it.
+    fn along(&self, x: f64, y: f64) -> (f64, f64) {
+        match self.horizontal {
+            true => (x, y),
+            false => (y, x),
+        }
+    }
+
     /// The lines that can be scrolled past.
     fn scrollable(&self) -> usize {
         self.total.saturating_sub(self.visible)
     }
 
-    /// The thumb's top and length, or `None` when everything fits. It is as
-    /// long as the part shown, but at least three widths of the strip.
+    /// Where the thumb starts along the bar and its length, or `None` when
+    /// everything fits. It is as long as the part shown, but at least three
+    /// thicknesses of the strip.
     pub fn thumb(&self) -> Option<(i32, i32)> {
         let scrollable = self.scrollable();
         if scrollable == 0 {
             return None;
         }
-        let (_, top, width, height) = self.strip;
+        let (top, height, _, width) = self.lengthwise();
         let shown = (f64::from(height) * self.visible as f64 / self.total as f64).round() as i32;
         let length = shown.clamp((3 * width).min(height), height);
         let travel = height - length;
@@ -51,13 +72,14 @@ impl ScrollBar {
 
     /// What the point `(x, y)` is on, if it is on the bar.
     pub fn hit(&self, x: f64, y: f64) -> Option<ScrollBarHit> {
-        let (left, top, width, height) = self.strip;
+        let (top, height, left, width) = self.lengthwise();
+        let (along, across) = self.along(x, y);
         let (thumb_top, length) = self.thumb()?;
         let inside = |start: i32, size: i32, at: f64| at >= f64::from(start) && at < f64::from(start + size);
-        if !inside(left, width, x) || !inside(top, height, y) {
+        if !inside(left, width, across) || !inside(top, height, along) {
             return None;
         }
-        let row = y.floor() as i32;
+        let row = along.floor() as i32;
         Some(if row < thumb_top {
             ScrollBarHit::Before
         } else if row >= thumb_top + length {
@@ -67,13 +89,15 @@ impl ScrollBar {
         })
     }
 
-    /// The first line shown with the thumb's top at `thumb_top`.
+    /// The first line shown with the thumb starting at `thumb_top` along
+    /// the bar.
     pub fn first_at(&self, thumb_top: i32) -> usize {
         let Some((_, length)) = self.thumb() else {
             return 0;
         };
-        let travel = (self.strip.3 - length).max(1);
-        let part = (f64::from(thumb_top - self.strip.1) / f64::from(travel)).clamp(0.0, 1.0);
+        let (top, height, _, _) = self.lengthwise();
+        let travel = (height - length).max(1);
+        let part = (f64::from(thumb_top - top) / f64::from(travel)).clamp(0.0, 1.0);
         (part * self.scrollable() as f64).round() as usize
     }
 }
@@ -85,11 +109,15 @@ impl Canvas<'_> {
         let Some((top, length)) = bar.thumb() else {
             return;
         };
-        let (x, _, width, _) = bar.strip;
+        let (_, _, x, width) = bar.lengthwise();
         let thickness = (width as f32 / 2.0).max(1.0);
         let middle = x as f32 + width as f32 / 2.0;
         let half = thickness / 2.0;
-        let ends = [(middle, top as f32 + half), (middle, (top + length) as f32 - half)];
+        let ends = [(top as f32 + half, middle), ((top + length) as f32 - half, middle)];
+        let ends = match bar.horizontal {
+            true => ends,
+            false => ends.map(|(along, across)| (across, along)),
+        };
         self.stroke(&ends, thickness, color);
     }
 }
@@ -114,6 +142,11 @@ impl ScrollBarPointer {
         self.bar = Some(bar);
     }
 
+    /// The bar as last painted, if it is.
+    pub fn bar(&self) -> Option<ScrollBar> {
+        self.bar
+    }
+
     /// The bar is not painted any more: the pointer is the panel's.
     pub fn hide(&mut self) {
         *self = Self { holding: self.holding, ..Self::default() };
@@ -133,7 +166,7 @@ impl ScrollBarPointer {
             // Where the drag ends, so that leaving the bar afterwards
             // redraws only if the pointer is still over it.
             self.over = bar.hit(x, y).is_some();
-            return Some(bar.first_at(y.floor() as i32 - grip));
+            return Some(bar.first_at(bar.along(x, y).0.floor() as i32 - grip));
         }
         let pressed = holding && !was_holding;
         let hit = bar.hit(x, y).filter(|_| pressed || !holding);
@@ -156,7 +189,23 @@ mod tests {
     use super::*;
 
     fn bar(first: usize) -> ScrollBar {
-        ScrollBar { strip: (92, 0, 8, 100), total: 400, visible: 100, first }
+        ScrollBar { strip: (92, 0, 8, 100), total: 400, visible: 100, first, horizontal: false }
+    }
+
+    /// The same as a vertical one, across the bottom.
+    #[test]
+    fn a_horizontal_bar_is_a_vertical_one_turned() {
+        let across = ScrollBar { strip: (0, 92, 100, 8), horizontal: true, ..bar(150) };
+        assert_eq!(across.thumb(), bar(150).thumb());
+        assert_eq!(across.hit(40.0, 95.0), Some(ScrollBarHit::Thumb { grip: 2 }));
+        assert_eq!((across.hit(10.0, 95.0), across.hit(40.0, 80.0)), (Some(ScrollBarHit::Before), None));
+        assert_eq!(across.first_at(75), 300);
+        let mut pointer = ScrollBarPointer { bar: Some(across), ..ScrollBarPointer::default() };
+        assert_eq!(pointer.pointer(40.0, 95.0, true), Some(150));
+        assert_eq!(pointer.pointer(77.0, 20.0, true), Some(300));
+        let mut pixels = vec![0; 100 * 100];
+        Canvas { pixels: &mut pixels, width: 100, height: 100 }.scroll_bar(&across, 0xffffff);
+        assert!(pixels[96 * 100 + 50] == 0xffffff && pixels[50 * 100 + 96] == 0);
     }
 
     #[test]

@@ -14,7 +14,7 @@ use panel_protocol::{Copied, ToHost, ToPanel};
 use pixel_canvas::Canvas;
 use pixel_canvas::Typeface;
 pub use pixel_canvas::{ScrollBar, ScrollBarPointer};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::sync::mpsc::{channel, Sender};
@@ -96,6 +96,12 @@ pub trait PanelApp {
     /// [`PanelApp::gives`]; none if there is nothing to give.
     fn give(&mut self, _media_type: &str) -> Option<Vec<u8>> {
         None
+    }
+    /// Does `operation`, one that its kind declares in `panels/<kind>.toml`,
+    /// with `input`, its arguments: its result, an object, and whether a
+    /// redraw is needed; or why it was not done.
+    fn operate(&mut self, operation: &str, _input: &Value) -> Result<(Map<String, Value>, bool), String> {
+        Err(format!("this pane does not do {operation}"))
     }
     /// Whether the panel wants the window's settings, through
     /// [`PanelApp::settings`].
@@ -365,6 +371,16 @@ pub fn run(app: &mut impl PanelApp) -> Result<()> {
                     let content = given.map(|bytes| in_base64(&media_type, &bytes));
                     panel_protocol::send(&mut bus.stream, &ToHost::Given { request, content })?;
                     false
+                }
+                ToPanel::Operate { request, operation, input } => {
+                    let (reply, redraw) = match app.operate(&operation, &input) {
+                        Ok((result, redraw)) => {
+                            (ToHost::Operated { request, result: Some(result), error: None }, redraw)
+                        }
+                        Err(error) => (ToHost::Operated { request, result: None, error: Some(error) }, false),
+                    };
+                    panel_protocol::send(&mut bus.stream, &reply)?;
+                    redraw
                 }
                 ToPanel::Deliver { path, media_type, new_tab } => app.deliver(&path, media_type.as_deref(), new_tab),
                 ToPanel::DragEnd { drag, target } => app.drag_ended(drag, target.as_deref()),

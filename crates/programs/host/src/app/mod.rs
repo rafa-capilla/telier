@@ -12,6 +12,7 @@ mod controls;
 mod input_method;
 mod keyboard;
 mod menus;
+mod operating;
 mod painting;
 mod pane_menu;
 mod pane_states;

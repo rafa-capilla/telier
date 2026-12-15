@@ -156,6 +156,16 @@ pub enum ToHost {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         content: Option<Copied>,
     },
+    /// How the operation asked with [`ToPanel::Operate`] and its `request`
+    /// went: its result, an object, or why it was not done.
+    #[serde(rename = "pane.operated")]
+    Operated {
+        request: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<serde_json::Map<String, Value>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// Asks for what `pane` shows, in the first type it gives that `types`
     /// take (media ranges, the first preferred; any without them), or else
     /// as a PNG of its last frame if they take `image/png` or there are none. Replies a [`Copied`].
@@ -523,6 +533,11 @@ pub enum ToPanel {
     /// [`ToHost::Given`] with the same `request`.
     #[serde(rename = "pane.give")]
     Give { request: u64, media_type: String },
+    /// Do `operation`, one that your kind declares, with `input`, its
+    /// arguments; say how it went with [`ToHost::Operated`] and the same
+    /// `request`.
+    #[serde(rename = "pane.operate")]
+    Operate { request: u64, operation: String, input: Value },
     /// Show this file (content delivered through OPCP, or opened by another
     /// panel), of this media type if the sender said: in a new tab with
     /// `new_tab`, if the panel has tabs.

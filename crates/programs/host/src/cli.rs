@@ -339,7 +339,10 @@ pub fn run(command: &str, arguments: &[String]) -> Result<()> {
             let data = serde_json::json!({"text": text.join(" ")});
             panel_protocol::send(&mut bus_socket()?, &ToHost::Publish { topic: topic.clone(), data })?;
         }
-        "manifest" => println!("{}", serde_json::to_string_pretty(&opcp::manifest()?)?),
+        "manifest" => {
+            let kinds = crate::kinds::Kinds::new(&settings::Config::load().panels);
+            println!("{}", serde_json::to_string_pretty(&opcp::manifest(&kinds)?)?);
+        }
         "help" | "-h" | "--help" => println!("{USAGE}"),
         _ => bail!("{USAGE}"),
     }

@@ -261,6 +261,7 @@ impl PanelApp for SettingsPanel {
             total: (below + self.reach) as usize,
             visible: below as usize,
             first: self.scrolled as usize,
+            horizontal: false,
         };
         self.scroll_bar.paint(canvas, bar, palette);
     }

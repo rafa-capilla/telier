@@ -3,6 +3,7 @@
 
 pub mod bar;
 pub mod field;
+pub mod hint;
 pub mod icons;
 pub mod menu;
 pub mod tab_bar;

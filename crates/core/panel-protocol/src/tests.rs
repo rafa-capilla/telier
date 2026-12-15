@@ -25,6 +25,11 @@ fn messages_round_trip() {
     let png = Copied::Bytes { media_type: "image/png".into(), data: "iVBORw0K".into() };
     round_trip(ToHost::Given { request: 3, content: Some(png) });
     round_trip(ToHost::Given { request: 4, content: None });
+    let strokes = json!({"strokes": [[[1.0, 2.0], [3.0, 4.5]]]});
+    round_trip(ToPanel::Operate { request: 5, operation: "draw_strokes".into(), input: strokes });
+    let size = json!({"width": 800, "height": 600}).as_object().cloned();
+    round_trip(ToHost::Operated { request: 5, result: size, error: None });
+    round_trip(ToHost::Operated { request: 6, result: None, error: Some("no strokes".into()) });
     round_trip(ToHost::Read { pane: "board".into(), types: vec!["image/png".into(), "text/plain".into()] });
     round_trip(ToHost::Read { pane: "board".into(), types: vec![] });
     round_trip(ToHost::ProjectOpenFolder { folder: "~/projects/a".into() });

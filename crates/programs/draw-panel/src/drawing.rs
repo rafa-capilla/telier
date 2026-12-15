@@ -86,11 +86,14 @@ impl Drawing {
         self.pen_down = false;
     }
 
-    /// Adds `image` on top; its place among the items.
-    pub fn add_image(&mut self, image: Image) -> usize {
+    /// Adds `items` on top, in one change, and lifts the pen; their places
+    /// among the items.
+    pub fn add(&mut self, items: Vec<Item>) -> std::ops::Range<usize> {
         self.remember();
-        self.items.push(Arc::new(Item::Image(image)));
-        self.items.len() - 1
+        self.pen_down = false;
+        let first = self.items.len();
+        self.items.extend(items.into_iter().map(Arc::new));
+        first..self.items.len()
     }
 
     /// Moves the items at `indexes` by `offset`, remembering first what it was
@@ -230,7 +233,8 @@ fn bounds_of_item(item: &Item, margin: f32) -> Bounds {
     }
 }
 
-fn union(one: Bounds, other: Bounds) -> Bounds {
+/// The box around both.
+pub fn union(one: Bounds, other: Bounds) -> Bounds {
     (one.0.min(other.0), one.1.min(other.1), one.2.max(other.2), one.3.max(other.3))
 }
 

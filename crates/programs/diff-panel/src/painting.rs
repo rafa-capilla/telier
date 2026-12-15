@@ -97,7 +97,7 @@ impl Diff {
             Some((x, y, width, _)) => {
                 let strip = (x + width - padding, y, padding, list_rows as i32 * row_height);
                 let first = self.browse.list_top;
-                let bar = ScrollBar { strip, total: self.files.len(), visible: list_rows, first };
+                let bar = ScrollBar { strip, total: self.files.len(), visible: list_rows, first, horizontal: false };
                 self.list_bar.paint(canvas, bar, palette);
             }
             None => self.list_bar.hide(),
@@ -106,7 +106,7 @@ impl Diff {
             Some((x, y, width, _)) => {
                 let strip = (x + width - padding, y + row_height, padding, diff_rows as i32 * line_height);
                 let first = self.browse.diff_top;
-                let bar = ScrollBar { strip, total: row_count, visible: diff_rows, first };
+                let bar = ScrollBar { strip, total: row_count, visible: diff_rows, first, horizontal: false };
                 self.diff_bar.paint(canvas, bar, palette);
             }
             None => self.diff_bar.hide(),

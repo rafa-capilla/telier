@@ -61,8 +61,8 @@ impl App {
             let picture = frame_picture(process, &types);
             return reader.answer(&self.panels.connections, picture);
         };
-        process.reads_asked += 1;
-        let request = process.reads_asked;
+        process.asked += 1;
+        let request = process.asked;
         let give = ToPanel::Give { request, media_type };
         process.waiting_reads.insert(request, WaitingRead { reader, types });
         self.panels.send_to(key, &give);

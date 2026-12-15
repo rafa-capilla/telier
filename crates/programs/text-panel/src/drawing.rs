@@ -104,7 +104,7 @@ impl Text {
         });
 
         let strip = (canvas.width as i32 - padding, top, padding, rows as i32 * line_height);
-        let bar = ScrollBar { strip, total: layout.rows(), visible: rows, first: self.top };
+        let bar = ScrollBar { strip, total: layout.rows(), visible: rows, first: self.top, horizontal: false };
         self.scroll_bar.paint(canvas, bar, palette);
 
         let Position { line, column } = self.editor.cursor();
@@ -158,7 +158,7 @@ impl Text {
         );
         view.shown = shown;
         let strip = (canvas.width as i32 - padding, top, padding, bottom - top);
-        let bar = ScrollBar { strip, total: view.rows.len(), visible: shown, first: view.top };
+        let bar = ScrollBar { strip, total: view.rows.len(), visible: shown, first: view.top, horizontal: false };
         self.scroll_bar.paint(canvas, bar, palette);
         canvas.status_bar(
             self.font.as_ref(),

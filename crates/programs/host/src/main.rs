@@ -50,7 +50,6 @@ use connections::ConnectionWriters;
 use local_sockets::Listener;
 use panel_protocol::ToHost;
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
 use std::sync::Mutex;
 use winit::event_loop::{EventLoop, EventLoopProxy};
 
@@ -85,11 +84,14 @@ fn main() -> anyhow::Result<()> {
         let _ = appearance_proxy.send_event(UserEvent::SystemAppearance(preference));
     });
 
+    let config = settings::Config::load();
+    let kinds = kinds::Kinds::new(&config.panels);
+
     // OPCP: without it, telier still works, only unreachable from outside.
     let opcp_proxy = Mutex::new(event_loop.create_proxy());
     let received = runtime.join(format!("telier-{pid}-received"));
     let ask = move |request| opcp_proxy.lock().unwrap().send_event(UserEvent::Opcp(request)).is_ok();
-    let opcp = opcp::Published::start(tokio.handle().clone(), ask, received)
+    let opcp = opcp::Published::start(tokio.handle().clone(), ask, received, &kinds)
         .map_err(|error| eprintln!("telier: cannot publish on OPCP: {error}"))
         .ok();
 
@@ -103,9 +105,6 @@ fn main() -> anyhow::Result<()> {
         let _ = folders_proxy.lock().unwrap().send_event(UserEvent::Folder(found));
     });
 
-    let binaries_folder = std::env::current_exe()?.parent().map(PathBuf::from).unwrap_or_default();
-    let config = settings::Config::load();
-    let kinds = kinds::Kinds::new(&binaries_folder, &config.panels);
     let socket_for_claims = socket_path.clone();
     let mut app = App::new(writers, socket_path, runtime, kinds, opcp, (opener, project_folders), &config);
     app.start(start).map_err(|error| anyhow::anyhow!(error))?;

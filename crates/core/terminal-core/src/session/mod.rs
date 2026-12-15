@@ -343,7 +343,7 @@ impl Session {
         let strip = (canvas.width as i32 - padding, padding, padding, height);
         canvas.rect(strip.0, strip.1, strip.2, strip.3, background);
         let Scrollback { total, first, visible } = scrollback;
-        self.pointer.scroll_bar.paint(canvas, ScrollBar { strip, total, visible, first }, palette);
+        self.pointer.scroll_bar.paint(canvas, ScrollBar { strip, total, visible, first, horizontal: false }, palette);
     }
 
     fn geometry(&self) -> Geometry {

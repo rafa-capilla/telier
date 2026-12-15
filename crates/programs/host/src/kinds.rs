@@ -14,7 +14,7 @@ mod built_in {
 }
 
 /// What a panel says of itself in `panels/<kind>.toml`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Description {
     /// The binary, next to the host's.
@@ -43,6 +43,9 @@ struct Description {
     /// The buttons of its panes' bars, for what they show.
     #[serde(default)]
     controls: Vec<settings::Control>,
+    /// What other programs can ask its panes to do.
+    #[serde(default)]
+    operations: Vec<settings::Operation>,
 }
 
 /// The drawing of `kind`, or the one for those without.
@@ -98,6 +101,7 @@ struct Kind {
     opens: Vec<String>,
     dialog: bool,
     controls: Vec<KindControl>,
+    operations: Vec<settings::Operation>,
 }
 
 /// How a new pane takes a file: delivered to it, or as its argument.
@@ -125,10 +129,11 @@ pub struct KindControl {
 pub struct Kinds(BTreeMap<String, Kind>);
 
 impl Kinds {
-    /// Telier's kinds, from `binaries_folder`, with those of the
+    /// Telier's kinds, next to this program, with those of the
     /// configuration over them.
-    pub fn new(binaries_folder: &Path, configured: &BTreeMap<String, settings::Panel>) -> Self {
-        Self::from_descriptions(built_in::DESCRIPTIONS, binaries_folder, configured)
+    pub fn new(configured: &BTreeMap<String, settings::Panel>) -> Self {
+        let binaries_folder = std::env::current_exe().ok().and_then(|program| program.parent().map(Path::to_path_buf));
+        Self::from_descriptions(built_in::DESCRIPTIONS, &binaries_folder.unwrap_or_default(), configured)
     }
 
     /// A kind with an empty `exec` is reported and left out; one that is not
@@ -152,12 +157,23 @@ impl Kinds {
                 continue;
             }
             let program = binaries_folder.join(description.program).to_string_lossy().into_owned();
-            let Description { offered, label, order, accepts, opens, dialog, controls, .. } = description;
+            let Description { offered, label, order, accepts, opens, dialog, controls, operations, .. } = description;
             let controls = controls_of(kind, &controls);
             let icon = icon_of(kind);
             kinds.insert(
                 kind.to_string(),
-                Kind { command: vec![program], offered, label, icon, order, accepts, opens, dialog, controls },
+                Kind {
+                    command: vec![program],
+                    offered,
+                    label,
+                    icon,
+                    order,
+                    accepts,
+                    opens,
+                    dialog,
+                    controls,
+                    operations,
+                },
             );
         }
         for (kind, panel) in configured {
@@ -176,6 +192,7 @@ impl Kinds {
                     opens: vec![],
                     dialog: false,
                     controls: vec![],
+                    operations: vec![],
                 };
                 let described = kinds.entry(kind.clone()).or_insert_with(added);
                 described.command = panel.exec.clone();
@@ -195,6 +212,9 @@ impl Kinds {
                 }
                 if let Some(controls) = &panel.controls {
                     described.controls = controls_of(kind, controls);
+                }
+                if let Some(operations) = &panel.operations {
+                    described.operations.clone_from(operations);
                 }
             }
         }
@@ -236,13 +256,26 @@ impl Kinds {
         self.0.get(kind).and_then(|found| found.label.as_deref()).unwrap_or(kind)
     }
 
-    /// Whether a pane of `kind` is always the window's dialog, one at a
-    /// time.
     /// The buttons of the bar of `kind`'s panes, whatever they show.
     pub fn controls(&self, kind: &str) -> &[KindControl] {
         self.0.get(kind).map_or(&[], |found| &found.controls)
     }
 
+    /// What other programs can ask the panes of each kind to do, with the
+    /// kind.
+    /// Only OPCP publishes them, which some systems do not have yet.
+    #[cfg(target_os = "linux")]
+    pub fn operations(&self) -> impl Iterator<Item = (&str, &settings::Operation)> {
+        self.0.iter().flat_map(|(name, kind)| kind.operations.iter().map(move |operation| (name.as_str(), operation)))
+    }
+
+    /// Whether the panes of `kind` do `operation`.
+    pub fn does(&self, kind: &str, operation: &str) -> bool {
+        self.0.get(kind).is_some_and(|found| found.operations.iter().any(|declared| declared.name == operation))
+    }
+
+    /// Whether a pane of `kind` is always the window's dialog, one at a
+    /// time.
     pub fn is_dialog(&self, kind: &str) -> bool {
         self.0.get(kind).is_some_and(|found| found.dialog)
     }
@@ -282,6 +315,7 @@ mod tests {
             accepts: None,
             opens: None,
             controls: None,
+            operations: None,
         }
     }
 
@@ -311,6 +345,28 @@ mod tests {
         assert!(!text[0].icon.is_empty());
         assert_eq!(kinds.controls("notes")[0].icon, icon_of("notes"));
         assert!(kinds.controls("other").is_empty());
+    }
+
+    // OPCP publishes them, which only Linux has.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn operations_come_from_the_description_or_the_configuration() {
+        let described = "program = \"d\"\n[[operations]]\nname = \"draw_strokes\"\ntitle = \"T\"\n\
+                         description = \"D\"\ninput_schema = { type = \"object\" }";
+        let mine = settings::Operation {
+            name: "count".into(),
+            title: "Count".into(),
+            description: "Counts.".into(),
+            input_schema: toml::Table::new(),
+            output_schema: None,
+        };
+        let configured =
+            BTreeMap::from([("notes".to_string(), settings::Panel { operations: Some(vec![mine]), ..panel(&["n"]) })]);
+        let kinds = Kinds::from_descriptions(&[("draw", described)], Path::new("/opt/m"), &configured);
+        assert!(kinds.does("draw", "draw_strokes") && kinds.does("notes", "count"));
+        assert!(!kinds.does("draw", "count") && !kinds.does("other", "draw_strokes"));
+        let declared: Vec<_> = kinds.operations().map(|(kind, operation)| (kind, operation.name.as_str())).collect();
+        assert_eq!(declared, [("draw", "draw_strokes"), ("notes", "count")]);
     }
 
     #[test]
@@ -402,7 +458,7 @@ mod tests {
         for (kind, text) in built_in::DESCRIPTIONS {
             assert!(toml::from_str::<Description>(text).is_ok(), "panels/{kind}.toml");
         }
-        let kinds = Kinds::new(Path::new("/opt/m"), &BTreeMap::new());
+        let kinds = Kinds::from_descriptions(built_in::DESCRIPTIONS, Path::new("/opt/m"), &BTreeMap::new());
         for (kind, svg) in built_in::ICONS {
             assert!(panel_icon::read(svg).is_some_and(|icon| !icon.is_empty()), "assets/panels/{kind}.svg");
         }

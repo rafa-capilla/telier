@@ -74,7 +74,13 @@ impl View {
         // In the room kept at the right of the names.
         let room = style.pixels(8.0);
         let strip = (canvas.width as i32 - room, geometry.top, room, geometry.page as i32 * row_height);
-        let bar = ScrollBar { strip, total: self.session.rows().len(), visible: geometry.page, first: self.top };
+        let bar = ScrollBar {
+            strip,
+            total: self.session.rows().len(),
+            visible: geometry.page,
+            first: self.top,
+            horizontal: false,
+        };
         self.scroll_bar.paint(canvas, bar, palette);
     }
 

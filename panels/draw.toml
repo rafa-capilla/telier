@@ -11,3 +11,123 @@ icon = "copy"
 name = "paste"
 label = "Paste an image"
 icon = "paste"
+
+[[operations]]
+name = "draw_strokes"
+title = "Draw strokes"
+description = "Adds strokes of the pen to the drawing, as if drawn with the mouse, in one change that the user can undo, select, move and copy. Each stroke is its points, in pixels at scale 1 from the top left corner of the drawing, anywhere in it: what the user sees of it and the whole drawing are in the result, so a call without strokes tells them before drawing."
+
+[operations.input_schema]
+type = "object"
+required = ["strokes"]
+
+[operations.input_schema.properties.strokes]
+type = "array"
+description = "The strokes, each a list of points [x, y]."
+items = { type = "array", items = { type = "array", items = { type = "number" }, minItems = 2, maxItems = 2 }, minItems = 1 }
+
+[operations.output_schema]
+type = "object"
+required = ["seen", "whole"]
+
+[operations.output_schema.properties.seen]
+type = "object"
+description = "What the user sees of the drawing, in pixels at scale 1 from the drawing's corner."
+required = ["left", "top", "width", "height"]
+properties = { left = { type = "number" }, top = { type = "number" }, width = { type = "number" }, height = { type = "number" } }
+
+[operations.output_schema.properties.whole]
+type = "object"
+description = "The whole drawing: what a pane at scale 1 shows from its corner, and all that is drawn beyond, in pixels at scale 1 from the drawing's corner."
+required = ["left", "top", "width", "height"]
+properties = { left = { type = "number" }, top = { type = "number" }, width = { type = "number" }, height = { type = "number" } }
+
+[[operations]]
+name = "draw_undo"
+title = "Undo in a drawing"
+description = "Undoes the last changes of the drawing, as its undo button does: strokes, pasting, moving and clearing, whoever made them."
+
+[operations.input_schema]
+type = "object"
+
+[operations.input_schema.properties.times]
+type = "integer"
+minimum = 1
+description = "How many changes to undo; one if absent."
+
+[operations.output_schema]
+type = "object"
+required = ["seen", "whole", "done"]
+
+[operations.output_schema.properties.seen]
+type = "object"
+description = "What the user sees of the drawing, in pixels at scale 1 from the drawing's corner."
+required = ["left", "top", "width", "height"]
+properties = { left = { type = "number" }, top = { type = "number" }, width = { type = "number" }, height = { type = "number" } }
+
+[operations.output_schema.properties.whole]
+type = "object"
+description = "The whole drawing: what a pane at scale 1 shows from its corner, and all that is drawn beyond, in pixels at scale 1 from the drawing's corner."
+required = ["left", "top", "width", "height"]
+properties = { left = { type = "number" }, top = { type = "number" }, width = { type = "number" }, height = { type = "number" } }
+
+[operations.output_schema.properties.done]
+type = "integer"
+description = "How many changes were undone: fewer than asked if there were no more."
+
+[[operations]]
+name = "draw_redo"
+title = "Redo in a drawing"
+description = "Makes again the last changes undone in the drawing, as its redo button does."
+
+[operations.input_schema]
+type = "object"
+
+[operations.input_schema.properties.times]
+type = "integer"
+minimum = 1
+description = "How many changes to redo; one if absent."
+
+[operations.output_schema]
+type = "object"
+required = ["seen", "whole", "done"]
+
+[operations.output_schema.properties.seen]
+type = "object"
+description = "What the user sees of the drawing, in pixels at scale 1 from the drawing's corner."
+required = ["left", "top", "width", "height"]
+properties = { left = { type = "number" }, top = { type = "number" }, width = { type = "number" }, height = { type = "number" } }
+
+[operations.output_schema.properties.whole]
+type = "object"
+description = "The whole drawing: what a pane at scale 1 shows from its corner, and all that is drawn beyond, in pixels at scale 1 from the drawing's corner."
+required = ["left", "top", "width", "height"]
+properties = { left = { type = "number" }, top = { type = "number" }, width = { type = "number" }, height = { type = "number" } }
+
+[operations.output_schema.properties.done]
+type = "integer"
+description = "How many changes were redone: fewer than asked if there were no more."
+
+[[operations]]
+name = "draw_clear"
+title = "Clear a drawing"
+description = "Takes away all that is drawn, as its clear button does, in one change that can be undone."
+
+[operations.input_schema]
+type = "object"
+
+[operations.output_schema]
+type = "object"
+required = ["seen", "whole"]
+
+[operations.output_schema.properties.seen]
+type = "object"
+description = "What the user sees of the drawing, in pixels at scale 1 from the drawing's corner."
+required = ["left", "top", "width", "height"]
+properties = { left = { type = "number" }, top = { type = "number" }, width = { type = "number" }, height = { type = "number" } }
+
+[operations.output_schema.properties.whole]
+type = "object"
+description = "The whole drawing: what a pane at scale 1 shows from its corner, and all that is drawn beyond, in pixels at scale 1 from the drawing's corner."
+required = ["left", "top", "width", "height"]
+properties = { left = { type = "number" }, top = { type = "number" }, width = { type = "number" }, height = { type = "number" } }

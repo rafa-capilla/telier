@@ -38,6 +38,7 @@ use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+use crate::kinds::Kinds;
 pub use crate::opcp_request::{Delivered, Request};
 
 /// The program identifier of telier.
@@ -52,10 +53,25 @@ const MAX_HANDLE_READ: u64 = 64 * 1024 * 1024;
 /// An operation that a program calls, with its arguments read.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
-    Open { path: PathBuf },
+    Open {
+        path: PathBuf,
+    },
     ListPanes,
-    Insert { text: String, pane: Option<String> },
-    Read { pane: Option<String>, types: Vec<String> },
+    Insert {
+        text: String,
+        pane: Option<String>,
+    },
+    Read {
+        pane: Option<String>,
+        types: Vec<String>,
+    },
+    /// One that a kind of pane declares, for a pane of that kind; `input`,
+    /// the arguments but `pane`.
+    Pane {
+        operation: String,
+        pane: Option<String>,
+        input: Object,
+    },
 }
 
 #[derive(Deserialize)]
@@ -81,8 +97,17 @@ struct InsertArguments {
 impl Action {
     /// The action of a call of `operation` with `arguments`: `invalid` for
     /// arguments that do not say what the operation needs, `unsupported`
-    /// for an operation that telier does not declare.
-    pub fn of_call(operation: &str, arguments: Object) -> Result<Self, Error> {
+    /// for an operation that telier does not declare, of its own or of the
+    /// kinds of pane (`of_panes`).
+    pub fn of_call(operation: &str, mut arguments: Object, of_panes: &[String]) -> Result<Self, Error> {
+        if of_panes.iter().any(|declared| declared == operation) {
+            let pane = match arguments.remove("pane") {
+                None => None,
+                Some(Value::String(pane)) => Some(pane),
+                Some(_) => return Err(Error::invalid("pane is not a string")),
+            };
+            return Ok(Action::Pane { operation: operation.to_string(), pane, input: arguments });
+        }
         let arguments = Value::Object(arguments);
         let invalid = |error: serde_json::Error| Error::invalid(error.to_string());
         match operation {
@@ -130,14 +155,81 @@ fn read_reply(pane: String, copied: Copied) -> Result<OutgoingReply, Error> {
     Reply::new(result).and_then(|reply| reply.attach(pointer, content)).map_err(|error| failed(&error))
 }
 
-/// The operations that telier declares, as its manifest says them.
-fn operations() -> Value {
-    let pane_result = json!({
-        "type": "object",
-        "properties": {"pane": {"type": "string", "description": "The address of the pane, as list_panes gives it."}},
-        "required": ["pane"],
-    });
-    json!([
+/// What the operations on a pane take and give besides their own:
+/// the pane, as an argument and in the result.
+const PANE_ARGUMENT: &str = "The address of the pane, as list_panes gives it; the one with the focus if absent.";
+const PANE_RESULT: &str = "The address of the pane, as list_panes gives it.";
+
+/// `schema`, an object, with `pane` among its properties, described as
+/// `description`, and required if `required`.
+fn with_pane(schema: Value, description: &str, required: bool) -> Value {
+    let mut schema = match schema {
+        Value::Object(object) => object,
+        _ => Object::new(),
+    };
+    schema.insert("type".into(), json!("object"));
+    let properties = schema.entry("properties").or_insert_with(|| json!({}));
+    if let Value::Object(properties) = properties {
+        properties.insert("pane".into(), json!({"type": "string", "description": description}));
+    }
+    if required {
+        let listed = schema.entry("required").or_insert_with(|| json!([]));
+        if let Value::Array(listed) = listed {
+            listed.push(json!("pane"));
+        }
+    }
+    Value::Object(schema)
+}
+
+/// The operations that the kinds of pane declare, as the manifest says
+/// them, with `pane` in what they take and give; one with the name of
+/// another, of telier's (`taken`) or of an earlier kind, is reported and
+/// left out.
+fn operations_of_panes<'kinds>(
+    declared: impl Iterator<Item = (&'kinds str, &'kinds settings::Operation)>,
+    taken: &[String],
+) -> Vec<Value> {
+    let mut names = taken.to_vec();
+    let mut operations = Vec::new();
+    for (kind, operation) in declared {
+        if names.contains(&operation.name) {
+            eprintln!("telier: the operation '{}' of '{kind}' has the name of another: left out", operation.name);
+            continue;
+        }
+        let schema = |table: &toml::Table| serde_json::to_value(table).unwrap_or_else(|_| json!({}));
+        let output = operation.output_schema.as_ref().map_or_else(|| json!({}), schema);
+        operations.push(json!({
+            "name": operation.name,
+            "title": operation.title,
+            "description": format!("For a pane of kind {kind}. {}", operation.description),
+            "input_schema": with_pane(schema(&operation.input_schema), &format!(
+                "The address of a pane of kind {kind}, as list_panes gives it; if absent, of those in the workspace with the focus, the one that had the focus last."
+            ), false),
+            "output_schema": with_pane(output, PANE_RESULT, true),
+        }));
+        names.push(operation.name.clone());
+    }
+    operations
+}
+
+/// The names of `operations`, as the manifest says them.
+fn names_of(operations: &[Value]) -> Vec<String> {
+    operations.iter().filter_map(|operation| operation["name"].as_str().map(str::to_string)).collect()
+}
+
+/// The operations that telier declares, as its manifest says them: its
+/// own, then those of the kinds of pane.
+fn operations(kinds: &Kinds) -> Vec<Value> {
+    let mut operations = own_operations();
+    let of_panes = operations_of_panes(kinds.operations(), &names_of(&operations));
+    operations.extend(of_panes);
+    operations
+}
+
+/// Telier's own operations, as its manifest says them.
+fn own_operations() -> Vec<Value> {
+    let pane_result = with_pane(json!({}), PANE_RESULT, true);
+    let operations = json!([
         {
             "name": "open",
             "title": "Open a file or folder",
@@ -188,7 +280,7 @@ fn operations() -> Value {
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "pane": {"type": "string", "description": "The address of the pane, as list_panes gives it; the one with the focus if absent."},
+                    "pane": {"type": "string", "description": PANE_ARGUMENT},
                     "types": {"type": "array", "items": {"type": "string"}, "description": "Media ranges wanted (image/png, image/*…), the first preferred; any if absent."},
                 },
             },
@@ -209,25 +301,29 @@ fn operations() -> Value {
                 "type": "object",
                 "properties": {
                     "text": {"type": "string"},
-                    "pane": {"type": "string", "description": "The address of the pane, as list_panes gives it; the one with the focus if absent."},
+                    "pane": {"type": "string", "description": PANE_ARGUMENT},
                 },
                 "required": ["text"],
             },
             "output_schema": pane_result,
         },
-    ])
+    ]);
+    match operations {
+        Value::Array(operations) => operations,
+        _ => vec![],
+    }
 }
 
-/// The manifest, with the current executable as `exec`. It is launched
-/// through `systemd-run` so that it does not inherit the environment of the
-/// sender.
-pub fn manifest() -> io::Result<serde_json::Value> {
+/// The manifest, with the operations of `kinds` and the current executable
+/// as `exec`. It is launched through `systemd-run` so that it does not
+/// inherit the environment of the sender.
+pub fn manifest(kinds: &Kinds) -> io::Result<serde_json::Value> {
     let executable = std::env::current_exe()?;
     Ok(serde_json::json!({
         "id": PROGRAM,
         "name": "telier",
         "accepts": [ACCEPTS],
-        "operations": operations(),
+        "operations": operations(kinds),
         "exec": ["systemd-run", "--user", "--collect", executable.to_string_lossy()],
     }))
 }
@@ -243,13 +339,15 @@ pub struct Published {
 }
 
 impl Published {
-    /// Publishes and starts serving on `runtime`. `ask` hands a request to
-    /// the host and answers false when the host is gone. Content that does
-    /// not come as a local file is saved in `received`.
+    /// Publishes and starts serving on `runtime`, with the operations of
+    /// `kinds`. `ask` hands a request to the host and answers false when
+    /// the host is gone. Content that does not come as a local file is
+    /// saved in `received`.
     pub fn start(
         runtime: Handle,
         ask: impl Fn(Request) -> bool + Send + Sync + 'static,
         received: PathBuf,
+        kinds: &Kinds,
     ) -> io::Result<Self> {
         let _guard = runtime.enter();
         let desktop = Desktop::default();
@@ -257,10 +355,18 @@ impl Published {
         let instance = desktop.publish(&program)?;
         let unlisted = instance.unlisted()?;
         let parent = unlisted.path().to_owned();
-        let described = Manifest::from_json(&manifest()?).map_err(|error| io::Error::other(error.to_string()))?;
+        let described = Manifest::from_json(&manifest(kinds)?).map_err(|error| io::Error::other(error.to_string()))?;
+        let own = names_of(&own_operations());
+        let of_panes = described
+            .operations
+            .iter()
+            .map(|operation| operation.name.as_str().to_string())
+            .filter(|name| !own.contains(name))
+            .collect();
         let host = Arc::new(Host {
             ask: Box::new(ask),
             manifest: described,
+            of_panes,
             accepts: vec![MediaRange::parse(ACCEPTS).expect("valid media range")],
             hierarchy: desktop.hierarchy().clone(),
             received: received.clone(),
@@ -308,6 +414,8 @@ struct Host {
     ask: Box<dyn Fn(Request) -> bool + Send + Sync>,
     /// What `describe` gives.
     manifest: Manifest,
+    /// The operations that the kinds of pane declare.
+    of_panes: Vec<String>,
     accepts: Vec<MediaRange>,
     hierarchy: SharedMimeInfo,
     received: PathBuf,
@@ -409,7 +517,7 @@ impl Receiver<Caller, Bytes, OwnedFd> for Host {
     async fn call(&self, _caller: &Caller, request: Call<Bytes, OwnedFd>) -> Result<OutgoingReply, Error> {
         let (operation, arguments, _) = request.into_parts();
         let shown = |result: Result<String, String>| result.map(|pane| json!({ "pane": pane })).map_err(Error::failed);
-        let result = match Action::of_call(operation.as_str(), arguments)? {
+        let result = match Action::of_call(operation.as_str(), arguments, &self.of_panes)? {
             Action::ListPanes => {
                 let list = self.host(|reply| Request::Panes { reply }).await?;
                 serde_json::to_value(list).map_err(|error| Error::failed(error.to_string()))?
@@ -419,6 +527,12 @@ impl Receiver<Caller, Bytes, OwnedFd> for Host {
                     .map_err(|error| Error::failed(format!("{}: {error}", path.display())))?
                     .to_string();
                 shown(self.host(|reply| Request::Open { path, media_type, reply }).await?)?
+            }
+            Action::Pane { operation, pane, input } => {
+                let request = |reply| Request::Operate { operation, pane, input: Value::Object(input), reply };
+                let (pane, mut result) = self.host(request).await?.map_err(Error::failed)?;
+                result.insert("pane".into(), Value::String(pane));
+                Value::Object(result)
             }
             Action::Insert { text, pane } => shown(self.host(|reply| Request::Insert { text, pane, reply }).await?)?,
             Action::Read { pane, types } => {
@@ -536,7 +650,8 @@ fn local_path(uri: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{local_path, manifest, read_reply, Action, ContentBytes};
+    use super::{local_path, manifest, operations_of_panes, read_reply, Action, ContentBytes};
+    use crate::kinds::Kinds;
     use base64::prelude::{Engine, BASE64_STANDARD};
     use opcp_desktop::core::{ErrorCode, Manifest, Object};
     use panel_protocol::Copied;
@@ -547,21 +662,30 @@ mod tests {
         value.as_object().unwrap().clone()
     }
 
+    fn call(operation: &str, arguments: Object) -> Result<Action, opcp_desktop::core::Error> {
+        Action::of_call(operation, arguments, &["draw_strokes".to_string()])
+    }
+
     #[test]
     fn calls_read_as_actions() {
-        let open = Action::of_call("open", arguments(json!({"path": "/home/a/notes.md"})));
+        let open = call("open", arguments(json!({"path": "/home/a/notes.md"})));
         assert_eq!(open, Ok(Action::Open { path: PathBuf::from("/home/a/notes.md") }));
         let code = |result: Result<Action, opcp_desktop::core::Error>| result.unwrap_err().code;
-        assert_eq!(code(Action::of_call("open", arguments(json!({"path": "notes.md"})))), ErrorCode::Invalid);
-        assert_eq!(code(Action::of_call("open", arguments(json!({})))), ErrorCode::Invalid);
-        assert_eq!(Action::of_call("list_panes", Object::new()), Ok(Action::ListPanes));
-        let insert = Action::of_call("insert_text", arguments(json!({"text": "ls", "pane": ":w:terminal-1"})));
+        assert_eq!(code(call("open", arguments(json!({"path": "notes.md"})))), ErrorCode::Invalid);
+        assert_eq!(code(call("open", arguments(json!({})))), ErrorCode::Invalid);
+        assert_eq!(call("list_panes", Object::new()), Ok(Action::ListPanes));
+        let insert = call("insert_text", arguments(json!({"text": "ls", "pane": ":w:terminal-1"})));
         assert_eq!(insert, Ok(Action::Insert { text: "ls".into(), pane: Some(":w:terminal-1".into()) }));
-        assert_eq!(code(Action::of_call("insert_text", arguments(json!({"text": 3})))), ErrorCode::Invalid);
-        assert_eq!(code(Action::of_call("other", Object::new())), ErrorCode::Unsupported);
-        let read = Action::of_call("read_pane", arguments(json!({"pane": "board", "types": ["image/png"]})));
+        assert_eq!(code(call("insert_text", arguments(json!({"text": 3})))), ErrorCode::Invalid);
+        assert_eq!(code(call("other", Object::new())), ErrorCode::Unsupported);
+        let read = call("read_pane", arguments(json!({"pane": "board", "types": ["image/png"]})));
         assert_eq!(read, Ok(Action::Read { pane: Some("board".into()), types: vec!["image/png".into()] }));
-        assert_eq!(Action::of_call("read_pane", Object::new()), Ok(Action::Read { pane: None, types: vec![] }));
+        assert_eq!(call("read_pane", Object::new()), Ok(Action::Read { pane: None, types: vec![] }));
+        // One of a kind of pane: its arguments, but the pane.
+        let strokes = call("draw_strokes", arguments(json!({"pane": "board", "strokes": []})));
+        let input = arguments(json!({"strokes": []}));
+        assert_eq!(strokes, Ok(Action::Pane { operation: "draw_strokes".into(), pane: Some("board".into()), input }));
+        assert_eq!(code(call("draw_strokes", arguments(json!({"pane": 3})))), ErrorCode::Invalid);
     }
 
     /// Text as text; other bytes, as data.
@@ -582,17 +706,48 @@ mod tests {
     /// that a call reads.
     #[test]
     fn the_manifest_declares_the_actions() {
-        let manifest = manifest().unwrap();
+        let kinds = Kinds::new(&Default::default());
+        let of_panes: Vec<String> = kinds.operations().map(|(_, operation)| operation.name.clone()).collect();
+        assert!(of_panes.contains(&"draw_strokes".to_string()));
+        let manifest = manifest(&kinds).unwrap();
         let declared = manifest["operations"].as_array().unwrap().len();
         let read = Manifest::from_json(&manifest).unwrap();
         assert_eq!(read.operations.len(), declared);
         for operation in &read.operations {
-            let readable = match Action::of_call(operation.name.as_str(), Object::new()) {
+            let readable = match Action::of_call(operation.name.as_str(), Object::new(), &of_panes) {
                 Ok(_) => true,
                 Err(error) => error.code == ErrorCode::Invalid,
             };
             assert!(readable, "{}", operation.name);
         }
+    }
+
+    /// With the pane in what they take and give, and none with the name of
+    /// another.
+    #[test]
+    fn the_operations_of_kinds_of_pane() {
+        let operation = |name: &str, output: Option<&str>| settings::Operation {
+            name: name.into(),
+            title: "Draw".into(),
+            description: "Draws.".into(),
+            input_schema: toml::from_str("type = \"object\"\nrequired = [\"strokes\"]").unwrap(),
+            output_schema: output.map(|text| toml::from_str(text).unwrap()),
+        };
+        let first = operation("draw_strokes", None);
+        let again = operation("draw_strokes", None);
+        let own = operation("open", None);
+        let sized = operation("size", Some("required = [\"width\"]"));
+        let declared = [("draw", &first), ("other", &again), ("draw", &own), ("draw", &sized)];
+        let operations = operations_of_panes(declared.into_iter(), &["open".to_string()]);
+        assert_eq!(operations.len(), 2);
+        let strokes = &operations[0];
+        assert_eq!(strokes["name"], "draw_strokes");
+        assert_eq!(strokes["input_schema"]["required"], json!(["strokes"]));
+        assert_eq!(strokes["input_schema"]["properties"]["pane"]["type"], "string");
+        assert_eq!(strokes["output_schema"]["required"], json!(["pane"]));
+        assert_eq!(operations[1]["output_schema"]["required"], json!(["width", "pane"]));
+        let manifest = json!({"id": "a.b.c", "name": "c", "operations": operations});
+        assert_eq!(Manifest::from_json(&manifest).unwrap().operations.len(), 2);
     }
 
     #[test]

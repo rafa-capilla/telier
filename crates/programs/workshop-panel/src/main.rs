@@ -375,6 +375,7 @@ impl PanelApp for Workshop {
                 total: (height + self.gallery.most_scrolled(self.slot.1)) as usize,
                 visible: height as usize,
                 first: self.scrolled as usize,
+                horizontal: false,
             };
             self.scroll_bar.paint(canvas, bar, context.palette);
         }
